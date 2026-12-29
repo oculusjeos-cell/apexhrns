@@ -535,7 +535,7 @@ final class SocketLink: PCLink {
             return true
         case "unlinked":
             return report(LinkSession.Denial(code: "unlinked", reason: problem.text, removal: problem.removal), isLinking: isLinking)
-        case "desktop-offline", "rate-limited":
+        case "desktop-offline", "rate-limited", "not-delivered", "no-answer":
             // The code is still good. The relay says when it is over.
             onEvent?(isLinking ? .linking(.waitingForPC(Refusal.words(problem.text))) : .lost)
             return false
@@ -606,7 +606,7 @@ extension RelayProblem {
     /// What is said about a code that links no more phones.
     static let codeIsOver: Set<String> = ["link-expired", "link-used", "link-unknown"]
     /// These say nothing about the phone or its code. The same again works later.
-    static let passing: Set<String> = ["network", "bad-reply", "rate-limited", "challenge-expired", "desktop-offline", "clock"]
+    static let passing: Set<String> = ["network", "bad-reply", "rate-limited", "challenge-expired", "desktop-offline", "not-delivered", "no-answer", "clock"]
     /// A key that does not open now may open later.
     static let closedKey = RelayProblem(code: "bad-keys", text: "This iPhone could not open its key.")
 }

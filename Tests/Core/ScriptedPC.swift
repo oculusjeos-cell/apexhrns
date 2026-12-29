@@ -47,6 +47,15 @@ final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable
     var name: String?
     var linkedAt: Int64?
     var epoch: Int64 { didSet { id.epoch = epoch } }
+    /// The relay's own list changed: another epoch and another name for the desktop.
+    func startOver(epoch: Int64) {
+        lock.withLock {
+            generation += 1
+            id.desktopDeviceID = "desktop-scripted-\(generation)"
+            self.epoch = epoch
+        }
+    }
+    private var generation = 1
     /// The PC's signed notice, which the relay passes on with a refusal.
     var removal: JSONValue?
     let clock: @Sendable () -> Int64

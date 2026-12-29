@@ -213,13 +213,14 @@ struct LinkTests {
     @Test func aLowerEpochGetsBackInByKey() async throws {
         let (link, ears) = try await linked()
         let before = try #require(vault.content)
-        for (count, epoch) in [Int64(3), 4_000_000_000, 1].enumerated() {
-            pc.epoch = epoch
+        for (count, epoch) in [Int64(8), 3, 4_000_000_000, 1].enumerated() {
+            pc.startOver(epoch: epoch)
             pc.drop()
             #expect(await eventually { ears.readies == count + 2 })
             #expect(vault.content?.channel?.id.epoch == epoch)
+            #expect(vault.content?.channel?.id.desktopDeviceID == pc.id.desktopDeviceID)
         }
-        #expect(pc.asked == [true, false, false, false])
+        #expect(pc.asked == [true, false, false, false, false])
         #expect(vault.content?.keys == before.keys)
         #expect(ears.denials.isEmpty)
         link.disconnect()
@@ -231,7 +232,7 @@ struct LinkTests {
         let before = try #require(vault.content)
         pc.denial = ("not-ready", "Wait")
         for epoch in [Int64(3), 4_000_000_000] {
-            pc.epoch = epoch
+            pc.startOver(epoch: epoch)
             pc.drop()
             let connections = pc.connections
             #expect(await eventually { pc.connections > connections + 1 })
@@ -254,7 +255,7 @@ struct LinkTests {
         let (link, ears) = try await linked()
         let before = try #require(vault.content)
         pc.isOnline = false
-        pc.epoch = 3
+        pc.startOver(epoch: 3)
         pc.drop()
         #expect(await eventually { pc.connections == 2 })
         pc.drop()
@@ -804,7 +805,7 @@ struct LinkTests {
         "relay-too-old", "network", "bad-reply", "brand-new", "",
     ]
     /// Without a sentence of its own, each of these still shows one.
-    nonisolated static let quiet: Set<String> = ["rate-limited", "challenge-expired", "desktop-offline", "clock", "network", "bad-reply"]
+    nonisolated static let quiet: Set<String> = ["rate-limited", "challenge-expired", "desktop-offline", "not-delivered", "no-answer", "clock", "network", "bad-reply"]
 
     /// Whatever the relay says, a linked phone keeps its keys, never counts as connected and comes back.
     @Test(arguments: relayCodes)
@@ -969,6 +970,23 @@ struct LinkTests {
         #expect(ears.removals == 0 && ears.unlinks == 0)
         #expect(ears.linking == [.linking])
         #expect(ears.denials.allSatisfy { !$0.text.contains("scan") && !$0.text.contains("code") && !$0.text.contains("again") })
+        link.disconnect()
+    }
+
+    /// The PC needs a second for its own way back to the relay. A phone that is faster asks again and shows no fault.
+    @Test func aPCThatIsNotReadyYetIsAskedAgain() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.denial = ("not-ready", "The PC is not ready yet.")
+        pc.startOver(epoch: 3)
+        pc.drop()
+        #expect(await eventually { pc.connections >= 4 })
+        #expect(ears.denials.isEmpty)
+        #expect(ears.linking == [.linking])
+        #expect(vault.content == before)
+        pc.denial = nil
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.asked.dropFirst().allSatisfy { !$0 })
         link.disconnect()
     }
 
