@@ -27,6 +27,8 @@ final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable
     /// The relay's no to the code only, and to the phone's own key only.
     var codeProblem: RelayProblem?
     var keyProblem: RelayProblem?
+    /// The ticket was good, but it opens nothing any more.
+    var refusesTickets = false
     /// What the relay says to the next asks, one by one. Nil is a ticket.
     var answers: [RelayProblem?] = []
     /// The relay answers this late, also when nobody waits any more.
@@ -108,7 +110,8 @@ final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable
     private var channelID: ChannelID { ChannelID(clientID: phoneID, epoch: id.epoch, desktopDeviceID: id.desktopDeviceID) }
 
     func open(_ ticket: Ticket, at relay: URL) async throws -> any Socket {
-        lock.withLock {
+        if lock.withLock({ refusesTickets }) { throw SocketClosed(code: 1_008, reason: "ticket expired") }
+        return lock.withLock {
             let socket = ScriptedSocket { [weak self] in self?.hear($0) }
             sockets.append(socket)
             if isOnline { askForProof() }
@@ -359,7 +362,6 @@ final class ScriptedLink: PCLink {
     var onEvent: ((LinkEvent) -> Void)?
     var isLinked = true
     var fingerprint: String? = "this-pc"
-    var removal: Refusal?
     private(set) var sent: [JSONValue] = []
     private(set) var connects = 0
     private(set) var disconnects = 0
@@ -396,7 +398,6 @@ final class ScriptedLink: PCLink {
     }
     func erase() {
         isLinked = false
-        removal = nil
         fingerprint = nil
         onEvent?(.unlinked)
     }

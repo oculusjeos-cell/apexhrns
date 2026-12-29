@@ -31,8 +31,7 @@ private final class Ears {
     var linked: [Bool] { events.compactMap { if case .linked(let isSamePC, _) = $0 { isSamePC } else { nil } } }
     var names: [String?] { events.compactMap { event -> String?? in if case .linked(_, let name) = event { .some(name) } else { nil } } }
     var linking: [LinkingState] { events.compactMap { if case .linking(let state) = $0 { state } else { nil } } }
-    /// Whether each removal was proven.
-    var removals: [Bool] { events.compactMap { if case .removed(_, let isProven) = $0 { isProven } else { nil } } }
+    var removals: Int { events.count { if case .removed = $0 { true } else { false } } }
     var unlinks: Int { events.count { if case .unlinked = $0 { true } else { false } } }
     var failedUnlinks: [String?] { events.compactMap { event -> String?? in if case .unlinkFailed(let text) = event { .some(text) } else { nil } } }
     var clocks: [TimeInterval] { events.compactMap { if case .clockWrong(let seconds) = $0 { seconds } else { nil } } }
@@ -238,8 +237,14 @@ struct LinkTests {
             #expect(await eventually { pc.connections > connections + 1 })
             #expect(vault.content == before)
         }
+        // Nor does somebody else who answers for the PC.
         pc.denial = nil
+        pc.isImpostor = true
+        let connections = pc.connections
+        #expect(await eventually { pc.connections > connections + 2 })
+        #expect(vault.content == before)
         #expect(ears.readies == 1)
+        pc.isImpostor = false
         #expect(await eventually { ears.readies == 2 })
         #expect(vault.content?.channel?.id.epoch == 4_000_000_000)
         link.disconnect()
@@ -453,8 +458,9 @@ struct LinkTests {
         var ears = Ears(link)
         if path != .firstLink, path != .firstLinkResumed { (link, ears) = try await linked() }
         if path == .relinkAfterRemoval {
-            try remove(nil, .socket)
-            #expect(await eventually { ears.removals == [false] })
+            try remove(nil, .relay)
+            #expect(await eventually { !ears.denials.isEmpty })
+            pc.signInProblem = nil
         }
         if path == .firstLinkResumed || path == .relinkResumed {
             pc.denial = ("waiting-approval", "Say yes on the PC.")
@@ -579,24 +585,6 @@ struct LinkTests {
         #expect(vault.content == nil)
     }
 
-    @Test func givingUpAfterARemovalKeepsWhatWasKept() async throws {
-        let (link, ears) = try await linked()
-        try remove(nil, .socket)
-        #expect(await eventually { ears.removals == [false] })
-        let before = try #require(vault.content)
-        pc.denial = ("waiting-approval", "Say yes on the PC.")
-        link.link(with: try LinkCode(pc.code))
-        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
-        let connections = pc.connections
-        link.cancelLinking()
-        #expect(ears.linking.last == .scanning)
-        #expect(vault.content == before)
-        #expect(link.removal != nil)
-        #expect(link.fingerprint == pc.fingerprint)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(pc.connections == connections)
-    }
-
     @Test func givingUpGoesBackToTheKeptPC() async throws {
         let (link, ears) = try await linked()
         let before = try #require(vault.content)
@@ -717,7 +705,7 @@ struct LinkTests {
         }
         #expect(vault.content?.keys == before?.keys)
         #expect(vault.content?.fingerprint == before?.fingerprint)
-        #expect(ears.removals.isEmpty)
+        #expect(ears.removals == 0)
         link.disconnect()
     }
 
@@ -745,7 +733,7 @@ struct LinkTests {
         #expect(await eventually { ears.readies == 2 })
         #expect(pc.asked.dropFirst(asked) == [false])
         #expect(vault.content == before)
-        #expect(ears.linked.isEmpty && ears.removals.isEmpty)
+        #expect(ears.linked.isEmpty && ears.removals == 0)
         #expect(link.fingerprint == pc.fingerprint)
         link.disconnect()
     }
@@ -763,18 +751,20 @@ struct LinkTests {
         let ears = Ears(link)
         let asked = pc.asked.count
         link.link(with: try LinkCode(pc.code))
-        let words = "This iPhone could not open its key. Link it again."
+        let words = "This iPhone could not open its key."
         #expect(await eventually { ears.linking.last == .failed(words) })
         #expect(await eventually { !ears.denials.isEmpty })
         #expect(ears.denials.allSatisfy { $0.code == .other("bad-keys") })
         #expect(!link.isLinking)
         #expect(link.isLinked)
-        #expect(link.removal == nil)
-        #expect(ears.removals.isEmpty)
+        #expect(ears.removals == 0)
         #expect(!ears.events.contains { if case .notLinked = $0 { true } else { false } })
         #expect(vault.writes == writes)
         #expect(vault.content == broken)
         #expect(pc.asked.count == asked)
+        // It goes on trying.
+        let denials = ears.denials.count
+        #expect(await eventually { ears.denials.count > denials + 2 })
         link.disconnect()
     }
 
@@ -803,7 +793,7 @@ struct LinkTests {
         #expect(await eventually { ears.readies == 2 })
         #expect(pc.asked == [true, false])
         #expect(requests() == 1)
-        #expect(ears.removals.isEmpty)
+        #expect(ears.removals == 0)
         #expect(vault.content == before)
         link.disconnect()
     }
@@ -814,7 +804,7 @@ struct LinkTests {
         "relay-too-old", "network", "bad-reply", "brand-new", "",
     ]
     /// Without a sentence of its own, each of these still shows one.
-    nonisolated static let quiet: Set<String> = ["rate-limited", "unlinked", "challenge-expired", "desktop-offline", "clock", "network", "bad-reply"]
+    nonisolated static let quiet: Set<String> = ["rate-limited", "challenge-expired", "desktop-offline", "clock", "network", "bad-reply"]
 
     /// Whatever the relay says, a linked phone keeps its keys, never counts as connected and comes back.
     @Test(arguments: relayCodes)
@@ -824,17 +814,17 @@ struct LinkTests {
         let count = pc.asked.count
         pc.signInProblem = RelayProblem(code: code)
         pc.drop()
-        let isOver = code == "unlinked"
-        #expect(await eventually { pc.asked.count >= count + (isOver ? 1 : 2) })
-        #expect(await eventually { ears.removals == (isOver ? [false] : []) })
-        #expect(vault.content?.keys == before.keys)
-        #expect(vault.content?.channel == before.channel)
+        #expect(await eventually { pc.asked.count >= count + 6 })
+        #expect(pc.asked.dropFirst(count).allSatisfy { !$0 }, "with the key, never with a code")
+        #expect(ears.removals == 0 && ears.unlinks == 0)
+        #expect(link.isLinked)
+        #expect(vault.content == before)
         #expect(ears.readies == 1)
         #expect(ears.linking == [.linking])
         #expect(ears.denials.allSatisfy { !$0.text.isEmpty })
         if !Self.quiet.contains(code) { #expect(ears.denials.last?.code == .other(code)) }
         pc.signInProblem = nil
-        if !isOver { #expect(await eventually { ears.readies == 2 }) }
+        #expect(await eventually { ears.readies == 2 })
         link.disconnect()
     }
 
@@ -854,7 +844,7 @@ struct LinkTests {
 
     nonisolated static let pcCodes = [
         "bad-keys", "not-ready", "bad-proof", "reused", "waiting-approval", "list-unreadable", "busy", "proof-rejected", "save-failed",
-        "link-unknown", "link-expired", "link-used", "too-many-phones", "relay-unreachable", "resync", "brand-new", "",
+        "link-unknown", "link-expired", "link-used", "too-many-phones", "relay-unreachable", "resync", "unlinked", "wrong-pc", "brand-new", "",
     ]
 
     /// The PC's no comes in clear, so it is not proof of anything either.
@@ -864,11 +854,13 @@ struct LinkTests {
         let before = try #require(vault.content)
         pc.denial = (code, "")
         pc.askForProof()
-        #expect(await eventually { pc.connections >= 2 || !ears.denials.isEmpty })
+        // The PC may take its time with a yes, on the open connection.
+        #expect(await eventually { code == "waiting-approval" ? !ears.denials.isEmpty : pc.connections >= 4 })
+        #expect(link.isLinked)
         #expect(vault.content?.keys == before.keys)
         #expect(vault.content?.pcSigningKey == before.pcSigningKey)
         #expect(ears.readies == 1)
-        #expect(ears.removals.isEmpty)
+        #expect(ears.removals == 0)
         #expect(ears.linking == [.linking])
         #expect(ears.denials.allSatisfy { !$0.text.isEmpty })
         pc.denial = nil
@@ -893,36 +885,6 @@ struct LinkTests {
 
     // MARK: Removal
 
-    /// The relay can say it, but it is not trusted to destroy anything.
-    @Test func theRelaysWordOnlyStopsReconnecting() async throws {
-        let (link, ears) = try await linked()
-        let before = try #require(vault.content)
-        pc.signInProblem = RelayProblem(code: "unlinked", text: "This phone was unlinked on the PC.")
-        pc.drop()
-        #expect(await eventually { ears.removals == [false] })
-        #expect(!link.isLinked)
-        #expect(link.fingerprint == pc.fingerprint)
-        #expect(link.removal?.text == "This phone was unlinked on the PC.")
-        #expect(vault.content?.keys == before.keys)
-        #expect(vault.content?.channel == before.channel)
-
-        pc.signInProblem = nil
-        let restarted = phone()
-        #expect(!restarted.isLinked)
-        #expect(restarted.removal != nil)
-        let restartedEars = Ears(restarted)
-        restarted.connect()
-        #expect(restartedEars.events.count == 1)
-        #expect(pc.connections == 1)
-
-        // A new code puts it right, with the same keys.
-        restarted.link(with: try LinkCode(pc.code))
-        #expect(await eventually { restartedEars.linked == [true] })
-        #expect(restarted.removal == nil)
-        #expect(vault.content?.keys == before.keys)
-        restarted.disconnect()
-    }
-
     enum Notice: CaseIterable { case none, someoneElses, anotherPhones, old, sameTime, real }
     enum Way: CaseIterable { case pairing, socket, relay }
 
@@ -941,11 +903,23 @@ struct LinkTests {
         case .real: try pc.removalNotice(at: linkedAt + 1)
         }
         try remove(sent, way)
-        #expect(await eventually { ears.removals == [notice == .real] })
-        #expect((vault.content == nil) == (notice == .real))
-        // What is kept still belongs to that PC, so another PC's code has to ask first.
-        #expect((link.fingerprint == nil) == (notice == .real))
-        #expect(!link.isLinked)
+        let isReal = notice == .real
+        #expect(await eventually { isReal ? ears.removals == 1 : !ears.denials.isEmpty })
+        #expect((vault.content == nil) == isReal)
+        #expect((link.fingerprint == nil) == isReal)
+        #expect(link.isLinked == !isReal)
+        pc.denial = nil
+        pc.signInProblem = nil
+        let asked = pc.asked.count
+        if isReal {
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(pc.asked.count == asked)
+            #expect(ears.denials.isEmpty)
+        } else {
+            #expect(await eventually { ears.readies == 2 })
+            #expect(ears.removals == 0)
+        }
+        link.disconnect()
     }
 
     private func remove(_ notice: JSONValue?, _ way: Way) throws {
@@ -966,10 +940,143 @@ struct LinkTests {
 
     /// An older PC does not say when it linked the phone. Then no notice can be told from an old one.
     @Test func withoutTheTimeOfTheLinkNothingIsErased() async throws {
-        let (_, ears) = try await linked()
+        let (link, ears) = try await linked()
         try remove(try pc.removalNotice(at: pc.clock() + 1_000), .socket)
-        #expect(await eventually { ears.removals == [false] })
+        #expect(await eventually { ears.readies == 2 })
+        #expect(ears.removals == 0)
         #expect(vault.content != nil)
+        link.disconnect()
+    }
+
+    // MARK: Never by itself
+
+    /// An afternoon of everything that can go wrong. Nobody touches the phone, and it is back when the PC is.
+    @Test func aLongOutageEndsByItself() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        let count = pc.asked.count
+        pc.answers = (0..<2).flatMap { _ in Self.relayCodes.map { RelayProblem(code: $0) } + [nil] }
+        pc.refusesTickets = true
+        pc.drop()
+        pc.epoch = 2
+        #expect(await eventually(30) { pc.answers.isEmpty })
+        #expect(ears.readies == 1)
+        #expect(vault.content == before)
+        pc.refusesTickets = false
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.asked.dropFirst(count).allSatisfy { !$0 })
+        #expect(vault.content?.keys == before.keys)
+        #expect(ears.removals == 0 && ears.unlinks == 0)
+        #expect(ears.linking == [.linking])
+        #expect(ears.denials.allSatisfy { !$0.text.contains("scan") && !$0.text.contains("code") && !$0.text.contains("again") })
+        link.disconnect()
+    }
+
+    /// The phone's key gets a new one each time.
+    @Test func aTicketThatOpensNothingIsReplaced() async throws {
+        let (link, ears) = try await linked()
+        pc.refusesTickets = true
+        pc.drop()
+        #expect(await eventually { pc.asked.count >= 6 })
+        #expect(pc.asked.dropFirst().allSatisfy { !$0 })
+        pc.refusesTickets = false
+        #expect(await eventually { ears.readies == 2 })
+        #expect(ears.denials.isEmpty)
+        link.disconnect()
+    }
+
+    /// These sentences ask for a new code, and the phone needs none.
+    @Test(arguments: ["unlinked", "unknown-key", "link-expired"])
+    func aNoThatPassesAsksForNoCode(code: String) async throws {
+        let (link, ears) = try await linked()
+        pc.signInProblem = RelayProblem(code: code, text: "To link it again, scan a new code.")
+        pc.drop()
+        #expect(await eventually { !ears.denials.isEmpty })
+        #expect(ears.denials.last == Refusal(code: .other(code), text: "The PC did not accept this iPhone."))
+        link.disconnect()
+    }
+
+    /// A phone that is refused without an end can still be unlinked, and linked anew.
+    @Test func aRefusedPhoneCanStillLeave() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.signInProblem = RelayProblem(code: "unlinked")
+        pc.drop()
+        #expect(await eventually { ears.denials.count > 2 })
+        pc.signInProblem = nil
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.linked == [false, true] })
+        #expect(vault.content?.keys == before.keys)
+
+        pc.signInProblem = RelayProblem(code: "unlinked")
+        pc.drop()
+        #expect(await eventually { ears.denials.count > 5 })
+        link.unlink()
+        await expectErased(link, ears)
+    }
+
+    /// Version 1.0 marked a link when the relay said that the phone was gone. The phone comes back with this version.
+    @Test func aMarkFromBeforeIsIgnored() async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        let before = try #require(vault.content)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(before)) as? [String: Any])
+        json["removal"] = "Gone"
+        json["highestEpoch"] = 4_000_000_000
+        try vault.save(JSONDecoder().decode(SavedLink.self, from: JSONSerialization.data(withJSONObject: json)))
+        #expect(vault.content == before)
+        let link = phone(), ears = Ears(link)
+        #expect(link.isLinked)
+        link.connect()
+        #expect(await eventually { ears.readies == 1 })
+        link.disconnect()
+    }
+
+    /// Replacing with a PC that never answers ends with the code, and the kept one is back by itself.
+    @Test func aReplacementThatNeverAnswersGivesUp() async throws {
+        let clock = Mutex(Date.now)
+        var timing = LinkTiming()
+        timing.firstRetry = 0.02
+        timing.longestRetry = 0.05
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing, now: { clock.withLock { $0 } })
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.readies == 1 })
+        let before = try #require(vault.content)
+
+        pc.codeProblem = RelayProblem(code: "desktop-offline", text: "The PC is offline.")
+        link.link(with: try LinkCode(ScriptedPC().code))
+        #expect(await eventually { pc.asked.count > 4 })
+        #expect(ears.linking.last == .waitingForPC("The PC is offline."))
+        #expect(vault.content == before)
+        clock.withLock { $0 += 331 }
+        #expect(await eventually { ears.linking.last == .expired })
+        #expect(await eventually { ears.readies == 2 })
+        #expect(!link.isLinking)
+        #expect(ears.linked == [false])
+        #expect(vault.content == before)
+        link.disconnect()
+    }
+
+    /// Being on screen or on a network again does not wait for the next try, and leaves a connection alone.
+    @Test func aPauseCanBeCutShort() async throws {
+        var timing = LinkTiming()
+        timing.firstRetry = 3_600
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing)
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.readies == 1 })
+        link.connect()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(pc.connections == 1)
+        pc.drop()
+        #expect(await eventually { ears.events.contains { if case .lost = $0 { true } else { false } } })
+        #expect(pc.asked.count == 1)
+        link.connect()
+        link.connect()
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.asked.count == 2)
+        link.disconnect()
     }
 
     // MARK: Unlinking here
@@ -981,9 +1088,8 @@ struct LinkTests {
         #expect(vault.content == nil)
         #expect(!link.isLinked)
         #expect(link.fingerprint == nil)
-        #expect(link.removal == nil)
         // It was this phone's own wish, so nothing says that the PC removed it.
-        #expect(ears.removals.isEmpty)
+        #expect(ears.removals == 0)
         #expect(ears.failedUnlinks.isEmpty)
         let asked = pc.asked.count
         link.connect()
@@ -1029,10 +1135,12 @@ struct LinkTests {
         #expect(pc.connections == 1)
         // The own unlink is over, so the relay's word counts as little as before.
         pc.plain(["t": "deauth", "reason": "unlinked"])
-        #expect(await eventually { ears.removals == [false] })
+        #expect(await eventually { ears.readies == 2 })
+        #expect(ears.removals == 0)
         #expect(vault.content?.keys == before.keys)
         #expect(ears.unlinks == 0)
         #expect(pc.letters.isEmpty)
+        link.disconnect()
     }
 
     @Test func askingAgainAfterANoWorks() async throws {
@@ -1128,19 +1236,6 @@ struct LinkTests {
         link.disconnect()
     }
 
-    /// A phone that was removed without proof tells nobody and erases what it kept.
-    @Test func aRemovedPhoneOnlyErases() async throws {
-        let (link, ears) = try await linked()
-        pc.plain(["t": "deauth", "reason": "unlinked"])
-        #expect(await eventually { ears.removals == [false] })
-        #expect(vault.content != nil)
-        link.unlink()
-        #expect(ears.unlinks == 1)
-        #expect(vault.content == nil)
-        #expect(pc.letters.isEmpty)
-        #expect(!pc.types.contains("phone.unlink"))
-    }
-
     @Test func aLinkThatCannotBeReadIsNotErased() async throws {
         let (first, _) = try await linked()
         first.disconnect()
@@ -1191,7 +1286,7 @@ struct LinkTests {
 
         try await Task.sleep(for: .milliseconds(500))
         #expect(ears.linked == [false])
-        #expect(ears.unlinks == 0 && ears.failedUnlinks.isEmpty && ears.removals.isEmpty)
+        #expect(ears.unlinks == 0 && ears.failedUnlinks.isEmpty && ears.removals == 0)
         let now = try #require(vault.content)
         #expect(now.fingerprint == pc.fingerprint)
         #expect(now.keys != before.keys)
@@ -1238,7 +1333,7 @@ struct LinkTests {
         // From the new key, never the kept one.
         #expect(pc.letters.first.map { "dk." + $0.phone } == pc.clients.first)
         #expect(vault.content?.keys == (hasOther ? Self.otherPC.keys : nil))
-        #expect(ears.unlinks == 0 && ears.removals.isEmpty && ears.failedUnlinks.isEmpty)
+        #expect(ears.unlinks == 0 && ears.removals == 0 && ears.failedUnlinks.isEmpty)
         link.disconnect()
     }
 
@@ -1286,7 +1381,7 @@ struct LinkTests {
         #expect(!link.isLinking)
         #expect(link.isLinked == isKept)
         #expect(vault.content == before)
-        #expect(ears.removals.isEmpty)
+        #expect(ears.removals == 0)
         #expect(ears.unlinks == 0)
         #expect(pc.letters.isEmpty)
         link.disconnect()
@@ -1537,11 +1632,7 @@ struct QuickAnswerTests {
 
     @Test func aPhoneThatIsNotLinkedAsksNobody() async {
         let relay = ScriptedRelay { _, _ in ["ok": true] }
-        var removed = link
-        removed.removal = "Gone"
-        for vault in [MemoryVault(), MemoryVault(removed)] {
-            #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notLinked)
-        }
+        #expect(await Self.quick(relay, MemoryVault()).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notLinked)
         #expect(relay.calls.isEmpty)
     }
 }

@@ -5,11 +5,13 @@ struct LinkQuestionView: View {
     @Environment(AppStore.self) private var store
     @Environment(Remote.self) private var remote
     @Environment(Router.self) private var router
+    /// A code lives a few minutes, and it may end while the question is up.
+    @State private var isOver = false
 
     var body: some View {
         if let question = router.incoming {
             VStack(alignment: .leading, spacing: 18) {
-                Text(question.replaces ? "Replace \(store.pcName)?" : "Link this iPhone?")
+                Text(isOver ? "That code expired" : question.replaces ? "Replace \(store.pcName)?" : "Link this iPhone?")
                     .font(.title2.bold())
                     .foregroundStyle(Ink.label)
                     .accessibilityAddTraits(.isHeader)
@@ -30,9 +32,17 @@ struct LinkQuestionView: View {
                         close()
                     }
                     .buttonStyle(.action(.prominent))
+                    .disabled(isOver)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .task(id: question.text) {
+                let left = question.code.expiresAt.timeIntervalSinceNow
+                isOver = left <= 0
+                guard !isOver else { return }
+                try? await Task.sleep(for: .seconds(left))
+                if !Task.isCancelled { isOver = true }
+            }
         }
     }
 

@@ -10,8 +10,13 @@ enum IncomingLink: Equatable {
     case ask(LinkQuestion)
     case ignore
 
-    /// `current` is the fingerprint of the PC this phone knows, if any.
-    static func decide(_ url: URL, needsLink: Bool, linking: LinkingState, current: String?) -> IncomingLink {
+    @MainActor
+    static func decide(_ url: URL, in store: AppStore) -> IncomingLink {
+        decide(url, needsLink: store.needsLink, linking: store.linking, current: store.link.fingerprint, isRefused: store.isRefused)
+    }
+
+    /// `current` is the fingerprint of the PC this phone knows, if any. `isRefused`: that PC does not let the phone in now.
+    static func decide(_ url: URL, needsLink: Bool, linking: LinkingState, current: String?, isRefused: Bool = false) -> IncomingLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.scheme?.lowercased() == "apexhrns",
               parts.host == nil, parts.fragment == nil else { return .ignore }
         if parts.path == "ask", parts.query == nil { return needsLink ? .ignore : .showAsk }
@@ -22,8 +27,9 @@ enum IncomingLink: Equatable {
         case .noNetwork where !needsLink: return .ignore
         default: break
         }
-        // Linked, and either to this very PC or to one we cannot compare: nothing to do.
-        return needsLink || question.replaces ? .ask(question) : .ignore
+        // Linked, and either to this very PC or to one we cannot compare: nothing to do. When this PC refuses the phone,
+        // a new code of it may put that right.
+        return needsLink || question.replaces || (isRefused && current != nil) ? .ask(question) : .ignore
     }
 }
 

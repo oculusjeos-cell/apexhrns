@@ -15,7 +15,7 @@ extension Engine: AppActions {
             store.linking = .failed(Refusal.unreadable.text)
             return
         }
-        // Also when the kept link is not in use: linking another PC erases it.
+        // Linking another PC erases the kept link.
         if let current = link.fingerprint, current != code.fingerprint {
             otherPC = code
             store.replacement = LinkReplacement(currentPC: store.link.pcName ?? link.pcName)
@@ -40,6 +40,11 @@ extension Engine: AppActions {
     func cancelLinking() {
         cancelReplace()
         link.cancelLinking()
+        // What the last code came to is old news when the link screen opens again.
+        switch store.linking {
+        case .expired, .failed, .notAnApexCode: store.linking = .scanning
+        default: break
+        }
     }
 
     func unlink() {
@@ -53,6 +58,8 @@ extension Engine: AppActions {
     func didBecomeActive() {
         link.isInFront = true
         guard isLinkReadable(), link.isLinked || link.isLinking else { return }
+        // Only something in front of the app was gone, like the Control Center. No answer to this, and it starts over.
+        if isReady { return requestList() }
         if store.link.phase == .live { store.link.phase = .connecting }
         link.connect()
     }

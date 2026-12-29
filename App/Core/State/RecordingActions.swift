@@ -6,13 +6,18 @@ final class RecordingActions: AppActions {
     private(set) var calls: [String] = []
     /// How many calls brought an `UnlockProof`.
     private(set) var proofs = 0
+    /// So a UI test can see that a link was asked for.
+    var onLink: () -> Void = {}
 
     init() {}
 
     private func note(_ parts: String...) { calls.append(parts.joined(separator: " ")) }
     private func count(_ unlock: UnlockProof?) { if unlock != nil { proofs += 1 } }
 
-    func link(with code: String) { note("link") }
+    func link(with code: String) {
+        note("link")
+        onLink()
+    }
     func confirmReplace() { note("confirmReplace") }
     func cancelReplace() { note("cancelReplace") }
     func cancelLinking() { note("cancelLinking") }

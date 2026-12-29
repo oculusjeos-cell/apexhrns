@@ -136,6 +136,45 @@ struct EngineConnectionTests {
         #expect(rig.store.link.phase == .reconnecting)
     }
 
+    /// The Control Center was over the app. The connection may be fine, and one question tells.
+    @Test func beingInFrontAgainAsksOverTheSameConnection() {
+        let rig = Rig.live()
+        let connects = rig.link.connects
+        rig.engine.didBecomeActive()
+        #expect(rig.link.types == ["sessions.list"])
+        #expect(rig.link.connects == connects)
+        #expect(rig.store.link.phase == .live)
+        rig.wait(6)
+        #expect(rig.link.reconnects == 1)
+    }
+
+    @Test func aNetworkThatIsBackIsUsedAtOnce() {
+        let rig = Rig.live()
+        rig.engine.networkReturned()
+        #expect(rig.link.types == ["sessions.list"])
+        #expect(rig.link.reconnects == 0)
+        rig.link.onEvent?(.noNetwork)
+        rig.engine.networkReturned()
+        #expect(rig.link.reconnects == 1)
+        // iOS closes connections in the background, and the app opens none there.
+        rig.engine.didEnterBackground()
+        rig.engine.networkReturned()
+        #expect(rig.link.reconnects == 1)
+        rig.link.isLinked = false
+        rig.engine.didBecomeActive()
+        rig.engine.networkReturned()
+        #expect(rig.link.reconnects == 1)
+    }
+
+    @Test func onlyAnotherWayOutIsNews() {
+        var way = NetworkWay()
+        let news = ["en0", "en0", nil, nil, "en0", "pdp_ip0", "pdp_ip0", nil, "pdp_ip0"].map { way.isNew($0) }
+        #expect(news == [false, false, false, false, true, true, false, false, true])
+        var late = NetworkWay()
+        let first = [nil, "en0"].map { late.isNew($0) }
+        #expect(first == [false, true])
+    }
+
     @Test func refusedFramesAreCountedAndRepairedOnce() {
         let rig = Rig.live()
         rig.link.onEvent?(.refused(.authFailed))
@@ -262,22 +301,6 @@ struct EngineConnectionTests {
         #expect(rig.store.chats.isEmpty)
     }
 
-    /// Removed without proof, the old PC's keys and chats are still here. Another PC would erase them.
-    @Test func anotherPCAsksFirstAlsoAfterAnUnprovenRemoval() {
-        let link = ScriptedLink()
-        link.isLinked = false
-        link.removal = Refusal(code: .unlinked, text: "Gone")
-        link.pcName = "Studio"
-        let store = AppStore()
-        let engine = Engine(store: store, link: link, cache: MemoryCache())
-        #expect(store.link.fingerprint == "this-pc")
-        engine.link(with: code("b"))
-        #expect(store.replacement == LinkReplacement(currentPC: "Studio"))
-        #expect(link.codes.isEmpty)
-        engine.confirmReplace()
-        #expect(link.codes.count == 1)
-    }
-
     @Test func nothingIsLostWhileThePhoneCannotReadItsLink() {
         let first = Rig.live()
         first.engine.didEnterBackground()
@@ -290,8 +313,9 @@ struct EngineConnectionTests {
         #expect(link.connects == 0)
         engine.link(with: code("b"))
         #expect(link.codes.isEmpty)
+        // Nobody has to come back to the app for it.
         link.isReadable = true
-        engine.didBecomeActive()
+        engine.tick()
         #expect(store.chats.map(\.id) == ["c1"])
         #expect(store.link.phase == .connecting)
         #expect(link.connects == 1)
@@ -349,8 +373,7 @@ struct EngineConnectionTests {
         #expect(rig.store.linking == .scanning)
     }
 
-    @Test(arguments: [true, false])
-    func removedOnThePCMeansGoneHere(isProven: Bool) {
+    @Test func removedOnThePCMeansGoneHere() {
         let rig = Rig.live()
         rig.open("c1", [["id": "u1", "role": "user", "content": "x", "ts": 1]])
         rig.engine.didEnterBackground()
@@ -358,46 +381,38 @@ struct EngineConnectionTests {
         #expect(rig.cache.transcript("c1") != nil)
         let refusal = Refusal(code: .unlinked, text: "This phone was removed.")
         rig.link.isLinked = false
-        rig.link.onEvent?(.removed(refusal, isProven: isProven))
+        rig.link.fingerprint = nil
+        rig.link.onEvent?(.removed(refusal))
         #expect(rig.store.link.phase == .notLinked)
         #expect(rig.store.link.removal == refusal)
+        #expect(rig.store.link.fingerprint == nil)
         #expect(rig.store.chats.isEmpty)
-        // Only the PC's signed word destroys what the phone keeps.
-        #expect((rig.cache.state() == nil) == isProven)
-        #expect((rig.cache.transcript("c1") == nil) == isProven)
+        #expect(rig.cache.state() == nil)
+        #expect(rig.cache.transcript("c1") == nil)
         // Being on screen again neither connects nor writes an empty state over it.
         let connects = rig.link.connects
         rig.engine.didBecomeActive()
         rig.engine.didEnterBackground()
         #expect(rig.link.connects == connects)
-        #expect(rig.cache.state()?.chats.count == (isProven ? nil : 1))
-
-        rig.engine.unlink()
         #expect(rig.cache.state() == nil)
-        #expect(rig.store.link.removal == nil)
     }
 
-    @Test func aRemovalThatWasNotTrueCostsNothing() {
-        let first = Rig.live()
-        first.engine.didEnterBackground()
-        let refusal = Refusal(code: .unlinked, text: "Gone")
-
-        // The next launch: nothing of the chats is shown, only why.
-        let link = ScriptedLink()
-        link.isLinked = false
-        link.removal = refusal
-        let store = AppStore()
-        let engine = Engine(store: store, link: link, cache: first.cache)
-        #expect(store.link.phase == .notLinked)
-        #expect(store.link.removal == refusal)
-        #expect(store.chats.isEmpty)
-
-        link.isLinked = true
-        link.removal = nil
-        engine.receive(.linked(isSamePC: true, pcName: "Studio"))
+    /// Without the PC's signature the chats stay, on screen and saved, also after a restart.
+    @Test(arguments: ["unlinked", "unknown-key", "wrong-pc", "bad-keys", "brand-new"])
+    func aRefusalCostsNothing(code: String) {
+        let rig = Rig.live()
+        rig.link.onEvent?(.denied(Refusal(code: .other(code), text: "No.")))
+        #expect(rig.store.link.phase == .refused(Refusal(code: .other(code), text: "No.")))
+        #expect(!rig.store.needsLink && !rig.store.showsLink)
+        #expect(rig.store.link.removal == nil)
+        #expect(rig.store.chats.map(\.id) == ["c1"])
+        rig.engine.didEnterBackground()
+        let store = AppStore(), link = ScriptedLink()
+        let engine = Engine(store: store, link: link, cache: rig.cache)
+        #expect(store.link.phase == .connecting)
         #expect(store.chats.map(\.id) == ["c1"])
-        #expect(store.link == LinkState(phase: .connecting, pcName: "Studio", lastHeard: store.link.lastHeard, fingerprint: "this-pc"))
-        #expect(store.linking == .scanning)
+        engine.didBecomeActive()
+        #expect(link.connects == 1)
     }
 
     @Test func thePCIsToldWhetherSomebodyLooks() {
@@ -457,40 +472,40 @@ struct EngineConnectionTests {
     }
 
     @Test func givingUpALinkErasesNothing() {
-        let first = Rig.live()
-        first.engine.didEnterBackground()
-        let refusal = Refusal(code: .unlinked, text: "Gone")
-        let link = ScriptedLink()
-        link.isLinked = false
-        link.removal = refusal
-        let store = AppStore()
-        let engine = Engine(store: store, link: link, cache: first.cache)
-        engine.link(with: code("a"))
+        let rig = Rig.live()
+        rig.engine.link(with: code("a"))
         // Another PC than the kept one, so it asks first.
-        engine.confirmReplace()
-        #expect(link.codes.count == 1)
-        link.onEvent?(.linking(.waitingForPC("Say yes on the PC.")))
+        #expect(rig.link.codes.isEmpty)
+        rig.engine.confirmReplace()
+        #expect(rig.link.codes.count == 1)
+        rig.link.onEvent?(.linking(.waitingForPC("Say yes on the PC.")))
+        #expect(rig.store.isReplacing)
         // Coming back to the app goes on with it.
-        engine.didEnterBackground()
-        engine.didBecomeActive()
-        #expect(link.connects == 1)
+        rig.engine.didEnterBackground()
+        let connects = rig.link.connects
+        rig.engine.didBecomeActive()
+        #expect(rig.link.connects == connects + 1)
 
-        engine.cancelLinking()
-        #expect(store.linking == .scanning)
-        #expect(store.replacement == nil)
-        #expect(store.link.phase == .notLinked)
-        #expect(store.link.removal == refusal)
-        #expect(store.link.fingerprint == "this-pc")
-        #expect(first.cache.state()?.chats.map(\.id) == ["c1"])
-
-        // The chats are there for the PC that knew them.
-        link.isLinked = true
-        link.removal = nil
-        engine.receive(.linked(isSamePC: true, pcName: "Studio"))
-        #expect(store.chats.map(\.id) == ["c1"])
+        rig.engine.cancelLinking()
+        #expect(rig.store.linking == .scanning)
+        #expect(rig.store.replacement == nil)
+        #expect(!rig.store.showsLink)
+        #expect(rig.store.link.fingerprint == "this-pc")
+        #expect(rig.store.chats.map(\.id) == ["c1"])
+        #expect(rig.cache.state()?.chats.map(\.id) == ["c1"])
     }
 
-    @Test(arguments: [LinkingState.expired, .failed("This iPhone could not open its key. Link it again.")])
+    /// The link screen of a linked phone does not open with what the last code came to.
+    @Test(arguments: [LinkingState.expired, .failed("No."), .notAnApexCode])
+    func anOldCodeIsForgotten(state: LinkingState) {
+        let rig = Rig.live()
+        rig.store.linking = state
+        rig.engine.cancelLinking()
+        #expect(rig.store.linking == .scanning)
+        #expect(rig.store.link.phase == .live)
+    }
+
+    @Test(arguments: [LinkingState.expired, .failed("This iPhone could not open its key.")])
     func aRelinkThatFailsKeepsTheChats(ending: LinkingState) {
         let rig = Rig.live()
         rig.engine.didEnterBackground()

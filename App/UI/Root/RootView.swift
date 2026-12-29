@@ -38,8 +38,10 @@ struct RootView: View {
             default: break
             }
         }
+        .onChange(of: session.router.isChoosingPC) { _, isChoosing in choose(isChoosing) }
         .task(id: session.store.showsLink) {
             if session.store.showsLink {
+                session.router.stopChoosingPC()
                 session.router.sheetShown = false
                 session.router.path = []
                 withMotion(Motion.settle) { showsLink = true }
@@ -50,6 +52,18 @@ struct RootView: View {
                 withMotion(Motion.settle) { showsLink = false }
             }
         }
+    }
+
+    /// The link screen for a phone that has a PC, and back to where Home is when nothing came of it.
+    private func choose(_ isChoosing: Bool) {
+        guard !session.store.showsLink else { return }
+        if isChoosing {
+            session.router.sheetShown = false
+            session.router.path = []
+        } else {
+            session.router.incoming = nil
+        }
+        withMotion(Motion.settle) { showsLink = isChoosing }
     }
 
     /// The PC is told that nobody looks any more, and that has to get out before iOS stops the app.
@@ -65,11 +79,11 @@ struct RootView: View {
 
     private func receive(_ url: URL) {
         let store = session.store
-        switch IncomingLink.decide(url, needsLink: store.needsLink, linking: store.linking, current: store.link.fingerprint) {
+        switch IncomingLink.decide(url, in: store) {
         case .showAsk: store.asks.first.map { session.router.show($0.route) }
         case .ask(let question):
             session.router.incoming = question
-            if !store.needsLink { session.router.show(.replace) }
+            if !store.needsLink, !session.router.isChoosingPC { session.router.show(.replace) }
         case .ignore: break
         }
     }
@@ -153,14 +167,10 @@ private struct Linked: View {
 }
 
 extension AppStore {
-    /// The phone has no PC, or its PC removed it.
-    var needsLink: Bool {
-        switch link.phase {
-        case .notLinked: true
-        case .refused(let refusal): refusal.code == .unlinked
-        default: false
-        }
-    }
+    /// The phone has no PC. One that has keeps it, whatever the PC or the relay says.
+    var needsLink: Bool { link.phase == .notLinked }
+
+    var isRefused: Bool { if case .refused = link.phase { true } else { false } }
 
     /// Another PC's code is being used while this one's link is kept. Without a network it keeps trying.
     var isReplacing: Bool {
@@ -173,11 +183,8 @@ extension AppStore {
 
     var showsLink: Bool { needsLink || isReplacing }
 
-    /// The PC no longer knows this phone. What the phone holds stays, unseen, until it is linked again or erased.
-    var wasRemoved: Bool {
-        if case .refused(let refusal) = link.phase { return refusal.code == .unlinked }
-        return link.phase == .notLinked && link.removal != nil
-    }
+    /// The PC removed this phone, and signed it.
+    var wasRemoved: Bool { needsLink && link.removal != nil }
 }
 
 extension EnvironmentValues {

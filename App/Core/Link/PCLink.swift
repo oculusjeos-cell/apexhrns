@@ -18,9 +18,8 @@ enum LinkEvent: Sendable {
     case noNetwork
     /// The first link worked. Another PC's chats must not stay under it.
     case linked(isSamePC: Bool, pcName: String? = nil)
-    /// Removed on the PC. Proven means the PC signed it: the link and its keys are gone. Otherwise only the
-    /// relay says so, and everything is kept in case it is not true.
-    case removed(Refusal, isProven: Bool)
+    /// Removed on the PC, which signed it. The link and its keys are gone.
+    case removed(Refusal)
     /// The person unlinked this phone here. The link and its keys are gone.
     case unlinked
     /// The PC said that it could not let this phone go. Everything is as before.
@@ -37,12 +36,10 @@ protocol PCLink: AnyObject {
     /// unlock. That is not the same as having none, and nothing is written over it.
     func load() -> Bool
     var isLinked: Bool { get }
-    /// The identity of the PC whose link is kept, to compare with a scanned code. Also set after a removal
-    /// without proof: another PC's code would erase what is kept.
+    /// The identity of the PC whose link is kept, to compare with a scanned code.
     var fingerprint: String? { get }
     var pcName: String? { get }
-    /// Why there is no link, when an earlier one was removed without proof.
-    var removal: Refusal? { get }
+    /// Keeps trying until it is connected, and connects again after every drop. Between two tries it tries at once.
     func connect()
     func disconnect()
     /// Says one last thing before the connection closes.
@@ -75,6 +72,8 @@ struct LinkTiming: Sendable {
     var firstRetry: Double = 1
     var retryGrowth: Double = 1.7
     var longestRetry: Double = 20
+    /// The PC finishes with a code this long after its end.
+    var codeGrace: TimeInterval = 30
     /// So long the PC may take to let this phone go.
     var farewell: Duration = .seconds(8)
 }
@@ -110,6 +109,9 @@ private struct Farewell: Sendable {
 }
 
 /// Tickets, sockets, pairing, sealing and coming back after a drop.
+///
+/// A link ends in three ways: `unlink` or `erase` here, another PC that took this phone, and the PC's signed removal
+/// notice. Nothing else erases it or stops the trying, whatever the relay or the PC says.
 @MainActor
 final class SocketLink: PCLink {
     var onEvent: ((LinkEvent) -> Void)?
@@ -132,6 +134,8 @@ final class SocketLink: PCLink {
     private var isProved = false
     private var isLoaded = false
     private var run: Task<Void, Never>?
+    /// Between two tries.
+    private var isPausing = false
     private var session: LinkSession?
     private var outbox: AsyncStream<JSONValue>.Continuation?
 
@@ -169,17 +173,14 @@ final class SocketLink: PCLink {
         return isLoaded
     }
 
-    /// The saved link, unless this phone was told it was removed.
-    private var usable: SavedLink? { saved.flatMap { $0.removal == nil ? $0 : nil } }
-
-    var isLinked: Bool { usable != nil }
+    var isLinked: Bool { saved != nil }
     var isLinking: Bool { attempt != nil }
     var fingerprint: String? { saved?.fingerprint }
     var pcName: String? { saved?.pcName }
-    var removal: Refusal? { saved?.removal.map { Refusal(code: .unlinked, text: $0) } }
 
     func connect() {
-        guard run == nil, farewell == nil else { return }
+        guard farewell == nil, run == nil || isPausing else { return }
+        disconnect()
         guard load() else {
             onEvent?(.denied(.unreadable))
             return
@@ -193,16 +194,17 @@ final class SocketLink: PCLink {
             start(attempt.link, code: attempt.code, keyFirst: attempt.isTaken)
             return
         }
-        guard let usable else {
+        guard let saved else {
             onEvent?(.notLinked)
             return
         }
-        start(usable, code: nil)
+        start(saved, code: nil)
     }
 
     func disconnect() {
         run?.cancel()
         run = nil
+        isPausing = false
         endSession()
     }
 
@@ -247,9 +249,7 @@ final class SocketLink: PCLink {
             return
         }
         onEvent?(.linking(.linking))
-        let link = SavedLink(
-            fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys
-        )
+        let link = SavedLink(fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys)
         attempt = Attempt(link: link, code: code)
         start(link, code: code)
     }
@@ -273,7 +273,7 @@ final class SocketLink: PCLink {
             onEvent?(.unlinkFailed(Refusal.unreadable.text))
             return
         }
-        guard let link = usable else { return erase() }
+        guard let link = saved else { return erase() }
         if isLinking {
             attempt = nil
             disconnect()
@@ -380,16 +380,16 @@ final class SocketLink: PCLink {
         var link = first
         var code = firstCode
         var wait = timing.firstRetry
-        guard let keys = try? link.keys.open() else {
-            guard !Task.isCancelled else { return }
-            let text = "This iPhone could not open its key. Link it again."
-            onEvent?(code == nil ? .denied(Refusal(code: .other("bad-keys"), text: text)) : .linking(.failed(text)))
-            return finish(wasLinking: code != nil)
-        }
 
         while !Task.isCancelled {
+            // The kept PC does not wait for a new one that never answers.
+            if let code, isLinked, code.expiresAt.addingTimeInterval(timing.codeGrace) <= now() {
+                onEvent?(.linking(.expired))
+                return finish(wasLinking: true)
+            }
             onEvent?(.connecting)
             do {
+                guard let keys = try? link.keys.open() else { throw RelayProblem.closedKey }
                 let ticket = try await ticket(for: link, keys: keys, code: code, keyFirst: keyFirst)
                 try Task.checkCancellation()
                 keyFirst = false
@@ -434,7 +434,7 @@ final class SocketLink: PCLink {
                             attempt = nil
                             let isSamePC = saved?.fingerprint == link.fingerprint
                             if isSamePC { link.pcName = link.pcName ?? saved?.pcName }
-                            let old = isSamePC ? nil : usable
+                            let old = isSamePC ? nil : saved
                             keep(link)
                             if let old { sayGoodbye(over: old) }
                             onEvent?(.linked(isSamePC: isSamePC, pcName: link.pcName))
@@ -456,7 +456,11 @@ final class SocketLink: PCLink {
                 guard !Task.isCancelled else { return }
                 onEvent?(code == nil ? .lost : .linking(.noNetwork))
             }
+            guard !Task.isCancelled else { return }
+            isPausing = true
             try? await Task.sleep(for: .seconds(wait * Double.random(in: 0.85...1.15)))
+            guard !Task.isCancelled else { return }
+            isPausing = false
             wait = min(timing.longestRetry, wait * timing.retryGrowth)
         }
     }
@@ -505,20 +509,18 @@ final class SocketLink: PCLink {
         if wasLinking, isLinked { connect() }
     }
 
-    /// Only the PC's own signature destroys anything. The relay's word stops the reconnecting, no more.
-    private func remove(_ denial: LinkSession.Denial) {
-        guard var link = saved else { return }
-        let isProven = (try? link.keys.open().keyID).map { denial.removal?.isProof(for: $0, of: link) == true } ?? false
-        if isProven {
-            eraseSaved()
-        } else {
-            link.removal = Refusal.words(denial.reason)
-            keep(link)
+    /// True when the PC's own signature came with it: then the link is over. Without one it is only a no for now.
+    private func remove(_ denial: LinkSession.Denial) -> Bool {
+        guard let link = saved, let keyID = try? link.keys.open().keyID, denial.removal?.isProof(for: keyID, of: link) == true else {
+            onEvent?(.denied(.kept(denial.code, denial.reason)))
+            return false
         }
-        onEvent?(.removed(Refusal(code: .unlinked, text: Refusal.words(denial.reason)), isProven: isProven))
+        eraseSaved()
+        onEvent?(.removed(Refusal(code: .unlinked, text: Refusal.words(denial.reason))))
+        return true
     }
 
-    /// True when trying again by itself is no use.
+    /// True when the attempt with the code is over, or the link is. A kept link is tried again after every other answer.
     private func report(_ problem: RelayProblem, isLinking: Bool) -> Bool {
         switch problem.code {
         case "network", "bad-reply":
@@ -542,7 +544,7 @@ final class SocketLink: PCLink {
             return false
         default:
             guard isLinking else {
-                onEvent?(.denied(Refusal(code: .other(problem.code), text: Refusal.words(problem.text))))
+                onEvent?(.denied(.kept(problem.code, problem.text)))
                 return false
             }
             onEvent?(.linking(.failed(Refusal.words(problem.text))))
@@ -571,11 +573,12 @@ final class SocketLink: PCLink {
                 return true
             }
             if denial.code == "unlinked" {
-                if let farewell { farewell.say.yield(.done) } else { remove(denial) }
+                guard let farewell else { return remove(denial) }
+                farewell.say.yield(.done)
                 return true
             }
-            onEvent?(.denied(Refusal(code: .other(denial.code), text: words)))
-            return denial.code == "wrong-pc"
+            onEvent?(.denied(.kept(denial.code, denial.reason)))
+            return false
         }
     }
 }
@@ -586,7 +589,16 @@ extension Refusal {
 
     /// A refusal always says something, also one that came without a sentence.
     static func words(_ text: String) -> String {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "The PC did not accept this iPhone." : text
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? notAccepted : text
+    }
+
+    private static let notAccepted = "The PC did not accept this iPhone."
+
+    /// A no to a phone that keeps its link and goes on trying. Some of these come with a sentence that asks for a new
+    /// code. The phone does not need one, so it is not repeated.
+    static func kept(_ code: String?, _ text: String) -> Refusal {
+        let asksForCode = code.map { RelayProblem.codeIsOver.union(["unlinked", "unknown-key"]).contains($0) } ?? false
+        return Refusal(code: .other(code), text: asksForCode ? notAccepted : words(text))
     }
 }
 
@@ -595,6 +607,8 @@ extension RelayProblem {
     static let codeIsOver: Set<String> = ["link-expired", "link-used", "link-unknown"]
     /// These say nothing about the phone or its code. The same again works later.
     static let passing: Set<String> = ["network", "bad-reply", "rate-limited", "challenge-expired", "desktop-offline", "clock"]
+    /// A key that does not open now may open later.
+    static let closedKey = RelayProblem(code: "bad-keys", text: "This iPhone could not open its key.")
 }
 
 /// Read and written from anywhere.

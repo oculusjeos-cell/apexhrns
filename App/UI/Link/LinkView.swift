@@ -11,6 +11,7 @@ struct LinkView: View {
     @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var flashes = false
     @State private var waited: TimeInterval = 0
+    @State private var pick = PhotoPick()
 
     private static let hole: CGFloat = 272
 
@@ -39,6 +40,7 @@ struct LinkView: View {
             if phase == .active { camera = AVCaptureDevice.authorizationStatus(for: .video) }
         }
         .onChange(of: store.linking, initial: true) { _, state in
+            pick.note = nil
             guard state == .notAnApexCode else { return }
             flashes = true
         }
@@ -61,7 +63,7 @@ struct LinkView: View {
 
     private var isTaken: Bool { store.link.fingerprint != nil && !store.wasRemoved }
 
-    private var isLinked: Bool { !store.needsLink && !store.isReplacing || stage?.route == "linked" }
+    private var isLinked: Bool { !store.needsLink && !store.isReplacing && !router.isChoosingPC || stage?.route == "linked" }
 
     /// Replacing the PC did not work, and the one of before is back. It is said before Home returns.
     private var isKept: Bool {
@@ -89,14 +91,18 @@ struct LinkView: View {
         return stage?.route == "camera" || (stage == nil && (camera == .denied || camera == .restricted))
     }
 
-    private var canScan: Bool { !isLinked && !isBusy && !isAsking }
+    private var canScan: Bool { canPick && !pick.isActive }
+    private var canPick: Bool { !isLinked && !isBusy && !isAsking }
 
-    /// A code came in as a link. The person did not point a camera at it, so it needs a yes.
+    /// A code came in as a link or from a photo. The person did not point a camera at it, so it needs a yes.
     private var isAsking: Bool { router.incoming != nil && !isLinked && !isBusy }
 
-    /// Pointing the camera at a code is the yes, unless it means leaving another PC.
+    /// Pointing the camera at a code is the yes, unless the phone has a PC.
     private func scanned(_ text: String) {
-        if let question = LinkQuestion(text, current: store.link.fingerprint), question.replaces {
+        pick.note = nil
+        if router.isChoosingPC, (try? LinkCode(text)) != nil {
+            pick.note = router.ask(about: .code(text), in: store)
+        } else if let question = LinkQuestion(text, current: store.link.fingerprint), question.replaces {
             router.incoming = question
         } else {
             remote.actions.link(with: text)
@@ -145,20 +151,23 @@ struct LinkView: View {
                     .accessibilityIdentifier("linkTitle")
             }
             }
-            if isCameraOff, !isAsking {
-                Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            if canPick {
+                VStack(spacing: 10) {
+                    if isCameraOff {
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                        .buttonStyle(.action(.prominent))
+                    }
+                    PhotoPickButton(pick: $pick) { ActionLabel(title: "Choose Photo", busyTitle: "Reading", isBusy: pick.isReading) }
+                        .buttonStyle(.action(.quiet, isBusy: pick.isReading))
                 }
-                .buttonStyle(.action(.prominent))
+            }
+            if router.isChoosingPC, canPick {
+                Button("Cancel") { router.stopChoosingPC() }.buttonStyle(.action(.quiet))
             }
             if canGiveUp {
                 Button("Cancel") { remote.actions.cancelLinking() }.buttonStyle(.action(.quiet))
-            }
-            if store.wasRemoved, !isLinked, !isAsking {
-                ConfirmRow(title: "Erase chats from this iPhone", question: "Erase for good?", verb: "Erase", isEnabled: !isBusy) {
-                    remote.actions.unlink()
-                }
-                .group("erase")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -170,6 +179,7 @@ struct LinkView: View {
 
     private var title: String {
         if isLinked, !isKept { return store.link.pcName.map { "Linked to \($0)" } ?? "Linked" }
+        if let note = pick.note, !isBusy, !isKept { return note }
         if isCameraOff { return "Camera is off" }
         switch store.linking {
         case .linking: return "Linking"

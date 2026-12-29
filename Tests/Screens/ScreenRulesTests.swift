@@ -18,8 +18,8 @@ final class ScreenRulesTests: XCTestCase {
     private let code = ScreenRulesTests.link()
     private let same = ScreenRulesTests.fingerprint("Q"), other = ScreenRulesTests.fingerprint("g")
 
-    private func decide(_ text: String, needsLink: Bool = true, linking: LinkingState = .scanning, current: String? = nil) throws -> IncomingLink {
-        IncomingLink.decide(try XCTUnwrap(URL(string: text)), needsLink: needsLink, linking: linking, current: current)
+    private func decide(_ text: String, needsLink: Bool = true, linking: LinkingState = .scanning, current: String? = nil, isRefused: Bool = false) throws -> IncomingLink {
+        IncomingLink.decide(try XCTUnwrap(URL(string: text)), needsLink: needsLink, linking: linking, current: current, isRefused: isRefused)
     }
 
     private func ask(replaces: Bool) throws -> IncomingLink {
@@ -36,8 +36,56 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertEqual(try decide(code, needsLink: false, current: other), try ask(replaces: true))
         XCTAssertEqual(try decide(code, needsLink: false, current: same), .ignore, "already linked to it")
         XCTAssertEqual(try decide(code, needsLink: false), .ignore, "linked to a PC that cannot be compared")
+        XCTAssertEqual(try decide(code, needsLink: false, current: same, isRefused: true), try ask(replaces: false), "refused by it, and a new code may help")
+        XCTAssertEqual(try decide(code, needsLink: false, isRefused: true), .ignore)
         XCTAssertEqual(try decide(code, linking: .linking), .ignore)
         XCTAssertEqual(try decide(code, linking: .waitingForPC("Allow this phone?")), .ignore)
+    }
+
+    // MARK: Codes in photos
+
+    private func linkedStore() -> AppStore {
+        let store = AppStore()
+        store.link = LinkState(phase: .live, pcName: "Desk", fingerprint: other)
+        return store
+    }
+
+    func testACodeInAPhotoOnlyAsks() throws {
+        let store = AppStore(), router = Router()
+        XCTAssertNil(router.ask(about: .code(code), in: store))
+        XCTAssertEqual(router.incoming, LinkQuestion(code, current: nil))
+        XCTAssertEqual(store.linking, .scanning, "nothing links before the yes")
+        for photo in [PhotoCode.unreadable, .notApex, .newerVersion, .several, .expired] {
+            let router = Router()
+            XCTAssertEqual(router.ask(about: photo, in: store), photo.note)
+            XCTAssertNotNil(photo.note)
+            XCTAssertNil(router.incoming)
+        }
+    }
+
+    func testALinkedPhoneAsksWhetherToReplace() throws {
+        let store = linkedStore(), router = Router()
+        XCTAssertNil(router.ask(about: .code(code), in: store))
+        XCTAssertNil(router.incoming, "nobody is choosing a PC any more")
+        router.choosePC()
+        XCTAssertNil(router.ask(about: .code(code), in: store))
+        XCTAssertEqual(router.incoming?.replaces, true)
+        XCTAssertEqual(store.link.fingerprint, other)
+
+        router.choosePC()
+        XCTAssertEqual(router.ask(about: .code(Self.link(key: "g")), in: store), "Already linked to this PC")
+        XCTAssertNil(router.incoming)
+        store.link.phase = .refused(Refusal(code: .other("unlinked"), text: "No."))
+        XCTAssertNil(router.ask(about: .code(Self.link(key: "g")), in: store))
+        XCTAssertEqual(router.incoming?.replaces, false)
+    }
+
+    func testAnAlertEndsChoosing() {
+        let router = Router()
+        router.choosePC()
+        XCTAssertTrue(router.isChoosingPC)
+        router.show(.approval("p1"))
+        XCTAssertFalse(router.isChoosingPC)
     }
 
     func testLinkingCanBeGivenUpWhenItTakesLong() {

@@ -54,7 +54,10 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
         case .pcAsleep: make.away(store, .pcOffline(.asleep))
         case .apexClosed: make.away(store, .pcOffline(.apexClosed))
         case .phoneOffline: make.away(store, .phoneOffline)
-        case .unlinkedOnPC: make.away(store, .refused(Refusal(code: .unlinked, text: "This phone was unlinked on the PC.")))
+        case .unlinkedOnPC:
+            let empty = AppStore()
+            empty.link = LinkState(phase: .notLinked, removal: Refusal(code: .unlinked, text: "This phone was unlinked on the PC."))
+            return empty
         case .waitingForYes: make.away(store, .refused(Refusal(code: .waitingForApproval, text: "Allow this phone on the PC first.")))
         case .clockWrong: make.away(store, .clockWrong(-2_400))
         case .phoneTooOld: make.away(store, .mismatch(.phone))
