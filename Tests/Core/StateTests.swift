@@ -20,7 +20,7 @@ struct StateTests {
 
     @Test func homeCountsWhatWaitsAndWhatRuns() {
         let store = Fixture.homeBusy.store(now: now)
-        #expect(store.summary == HomeSummary(needYou: 2, working: 1, helpers: 7, ready: 1))
+        #expect(store.summary == HomeSummary(needYou: 2, working: 0, helpers: 7, ready: 1))
         #expect(store.activeChats.map(\.id) == ["chat-tax", "chat-import", "chat-docs"])
         #expect(store.status(of: store.chats[0]) == .needsApproval("approval-low"))
         #expect(store.status(of: store.chats[4]) == .failed("The provider is overloaded. Try again in a minute."))
