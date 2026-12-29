@@ -347,25 +347,40 @@ struct ReadingTests {
         let reading = Reading()
         reading.finish("a")
         #expect(reading.digest == nil, "nothing was laid out yet")
-        reading.moved(to: place(content: 1_000))
+        reading.moved(to: place(content: 1_000), of: "a")
         reading.finish("a")
         #expect(reading.digest == nil)
-        reading.moved(to: place(content: 1_000, offset: 700))
+        reading.moved(to: place(content: 1_000, offset: 700), of: "a")
         reading.finish("a")
-        reading.moved(to: place(content: 1_000))
+        reading.moved(to: place(content: 1_000), of: "a")
         #expect(reading.digest == "a", "scrolled back up")
         reading.finish("b")
         #expect(reading.digest == "a", "the new one was not read, so Allow is off for it")
     }
 
+    /// Standing at the end of the old one says nothing about the new one.
+    @Test func aRequestThatChangesAtTheEndIsReadAgain() {
+        let reading = Reading()
+        reading.moved(to: place(content: 1_000, offset: 700), of: "a")
+        reading.finish("a")
+        reading.finish("b")
+        #expect(reading.digest == "a", "the new one was not laid out yet")
+        reading.moved(to: place(content: 1_100), of: "b")
+        reading.finish("b")
+        #expect(reading.digest != "b", "it starts at its top")
+        reading.moved(to: place(content: 1_100, offset: 800), of: "b")
+        reading.finish("b")
+        #expect(reading.digest == "b")
+    }
+
     @Test func textThatGrowsIsReadAgain() {
         let reading = Reading()
-        reading.moved(to: place(content: 300))
+        reading.moved(to: place(content: 300), of: "a")
         reading.finish("a")
         #expect(reading.digest == "a")
-        reading.moved(to: place(content: 900))
+        reading.moved(to: place(content: 900), of: "a")
         #expect(reading.digest == nil)
-        reading.moved(to: place(content: 900, offset: 600))
+        reading.moved(to: place(content: 900, offset: 600), of: "a")
         reading.finish("a")
         #expect(reading.digest == "a")
     }

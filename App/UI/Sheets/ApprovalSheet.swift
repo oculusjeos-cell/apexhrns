@@ -22,8 +22,10 @@ struct ApprovalSheet: View {
                             .padding(.top, 4)
                             .padding(.bottom, 12)
                     } place: {
-                        reading.moved(to: $0)
+                        reading.moved(to: $0, of: approval.digest)
                     }
+                    // A request that changed starts at its top again, so what is new is not passed over.
+                    .id(approval.digest)
                     .modifier(ReadingToTheEnd(reading: reading, digest: approval.digest))
                 }
             }
@@ -170,12 +172,15 @@ final class Reading {
     /// The request whose end was on screen. Allow waits for it to be this one.
     private(set) var digest: String?
     private(set) var isAtEnd = false
+    /// The request that `isAtEnd` was measured on.
+    private(set) var measured: String?
     @ObservationIgnored private var place: PagePlace?
     /// How tall the page was when its end was on screen.
     @ObservationIgnored private var readHeight: CGFloat = 0
 
-    func moved(to new: PagePlace) {
+    func moved(to new: PagePlace, of request: String) {
         place = new
+        if measured != request { measured = request }
         if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
         if new.isAtEnd {
             readHeight = new.content
@@ -186,7 +191,7 @@ final class Reading {
     }
 
     func finish(_ request: String) {
-        if isAtEnd, digest != request { digest = request }
+        if isAtEnd, measured == request, digest != request { digest = request }
     }
 
     /// For the message of a failed UI test.
@@ -201,11 +206,12 @@ private struct ReadingToTheEnd: ViewModifier {
 
     private struct Step: Equatable {
         let digest: String
+        let isLaidOut: Bool
         let isAtEnd: Bool
     }
 
     func body(content: Content) -> some View {
-        content.task(id: Step(digest: digest, isAtEnd: reading.isAtEnd)) {
+        content.task(id: Step(digest: digest, isLaidOut: reading.measured == digest, isAtEnd: reading.isAtEnd)) {
             guard reading.isAtEnd else { return }
             // A request that just changed is laid out first.
             try? await Task.sleep(for: .milliseconds(200))

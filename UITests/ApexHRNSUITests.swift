@@ -89,6 +89,19 @@ final class ApexHRNSUITests: XCTestCase {
         readToTheEnd()
     }
 
+    /// Whoever stands at the end of a request reads it again when the PC changes it.
+    func testAllowStartsAgainWhenTheRequestChanges() {
+        show("04q-approval-before-change", "approvalHigh", "-route", "approval", "-mark", "changes")
+        readToTheEnd()
+        let changed = sheet.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Changed'")).firstMatch
+        XCTAssertTrue(changed.waitForExistence(timeout: 90), "the request changed")
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "04r-approval-changed"
+        picture.lifetime = .keepAlways
+        add(picture)
+        readToTheEnd()
+    }
+
     /// All of it is on screen, so nobody has to scroll before Allow turns on.
     func testAllowWhenTheRequestFits() {
         show("04o-approval-fits", "approvalLow", "-route", "approval") { self.waitForAllow() }

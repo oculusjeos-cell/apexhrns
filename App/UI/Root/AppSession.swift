@@ -51,7 +51,7 @@ struct Stage {
     default: nil
     }
 
-    /// `-mark`: `warned`, `brief`, `lasting` or `loosens`, for what no fixture holds.
+    /// `-mark`: `warned`, `brief`, `changes`, `lasting` or `loosens`, for what no fixture holds.
     var mark = UserDefaults.standard.string(forKey: "mark")
 
     private static let otherPC = "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=" + String(repeating: "ab", count: 32)
@@ -69,6 +69,15 @@ struct Stage {
             store.approvals[0].chatID = "chat-older"
             store.approvals[0].effect = ""
             store.approvals[0].fields = [.init(name: "command", value: "ls")]
+        case "changes" where !store.approvals.isEmpty:
+            // Late enough that a UI test has read the first one to its end.
+            Task {
+                try? await Task.sleep(for: .seconds(45))
+                guard !store.approvals.isEmpty else { return }
+                store.approvals[0].fields[0].value = "Remove-Item -LiteralPath \"D:\\Work\\storefront\"\n" + store.approvals[0].fields[0].value
+                store.approvals[0].digest = String(repeating: "e5", count: 32)
+                store.approvals[0].hasChanged = true
+            }
         case "lasting" where !store.approvals.isEmpty:
             store.approvals[0].effect = "Allows writing in this folder"
             store.approvals[0].isLasting = true
