@@ -92,6 +92,19 @@ bundle_setting=()
 [ -n "${BUNDLE_ID_SETTING:-}" ] && bundle_setting=("${BUNDLE_ID_SETTING}=${APP_BUNDLE_ID}")
 read -r -a extra <<< "${EXTRA_SETTINGS:-}"
 
+# Entitlements with the real bundle id and team filled in, for the local ad hoc signature.
+fill_entitlements() {
+  sed -e "s/\$(${BUNDLE_ID_SETTING:-PRODUCT_BUNDLE_IDENTIFIER})/${APP_BUNDLE_ID}/g" \
+      -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/${APP_BUNDLE_ID}/g" \
+      -e "s/\$(AppIdentifierPrefix)/${team}./g" "$1" > "$2"
+}
+
+# An extension's entitlements live in NAME/NAME.entitlements. Prints the path, or "-" when it has none.
+extension_entitlements() {
+  local name; name=$(basename "$1" .appex)
+  if [ -f "$name/$name.entitlements" ]; then echo "$name/$name.entitlements"; else echo "-"; fi
+}
+
 do_archive() {
   rm -rf "$archive"
   xcodebuild -project "$project" -scheme "$APP_SCHEME" -configuration Release -destination 'generic/platform=iOS' \
@@ -114,12 +127,17 @@ if [ $status -ne 0 ]; then
   do_archive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO || { tail -60 "$work/archive.log"; exit 1; }
   app=$(ls -d "$archive"/Products/Applications/*.app | head -1)
   for ext in "$app"/PlugIns/*.appex; do
-    [ -e "$ext" ] && codesign --force --sign - --timestamp=none "$ext"
+    [ -e "$ext" ] || continue
+    file=$(extension_entitlements "$ext")
+    if [ "$file" = "-" ]; then
+      codesign --force --sign - --timestamp=none "$ext"
+    else
+      fill_entitlements "$file" "$work/ext.entitlements"
+      codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$work/ext.entitlements" "$ext"
+    fi
   done
   if [ -n "${APP_ENTITLEMENTS:-}" ]; then
-    sed -e "s/\$(${BUNDLE_ID_SETTING:-PRODUCT_BUNDLE_IDENTIFIER})/${APP_BUNDLE_ID}/g" \
-        -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/${APP_BUNDLE_ID}/g" \
-        -e "s/\$(AppIdentifierPrefix)/${team}./g" "$APP_ENTITLEMENTS" > "$work/app.entitlements"
+    fill_entitlements "$APP_ENTITLEMENTS" "$work/app.entitlements"
     codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$work/app.entitlements" "$app"
   else
     codesign --force --sign - --timestamp=none "$app"
@@ -127,13 +145,13 @@ if [ $status -ne 0 ]; then
 fi
 app=$(ls -d "$archive"/Products/Applications/*.app | head -1)
 # Fail if the archived app lost the capabilities its entitlements file asks for (an export would drop them silently).
-if [ -n "${APP_ENTITLEMENTS:-}" ]; then
-  for want in applesignin ubiquity; do
-    if grep -q "$want" "$APP_ENTITLEMENTS" && ! codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -p - | grep -q "$want"; then
-      echo "error: the archived app lost its $want entitlement"; exit 1
-    fi
+check_bundles() {
+  python3 scripts/check-entitlements.py "$1" "$2" "${APP_ENTITLEMENTS:--}"
+  for ext in "$2"/PlugIns/*.appex; do
+    if [ -e "$ext" ]; then python3 scripts/check-entitlements.py "$1" "$ext" "$(extension_entitlements "$ext")"; fi
   done
-fi
+}
+check_bundles archived "$app"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' "$app/Info.plist"
 
 destination=upload
@@ -161,6 +179,9 @@ tail -40 "$work/export.log"
 [ $status -eq 0 ] || exit $status
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")
 if [ "$DRY_RUN" = true ]; then
+  mkdir -p "$work/check"
+  unzip -q "$work"/export/*.ipa -d "$work/check"
+  check_bundles exported "$(ls -d "$work"/check/Payload/*.app | head -1)"
   echo "Dry run: $APP_SCHEME $version ($build_number) signed and exported. Nothing was uploaded."
 else
   echo "Uploaded $APP_SCHEME $version ($build_number) to App Store Connect."
