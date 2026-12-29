@@ -239,6 +239,8 @@ struct Reply: Equatable, Sendable {
     var canRetry: Bool?
     var outcome: String?
     var by: String?
+    /// The request ended because its work was stopped.
+    var wasStopped = false
     /// New values of the row that came with it.
     var row: ChatPatch?
 }
@@ -265,6 +267,7 @@ struct ApprovalBoard: Equatable, Sendable {
         var id: String
         var outcome: Approval.Outcome
         var by: Approval.Actor?
+        var wasStopped = false
     }
 
     var items: [Item]

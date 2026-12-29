@@ -25,6 +25,8 @@ struct RelayProblem: Error, Equatable, Sendable {
     static let network = RelayProblem(code: "network")
     static let offline = RelayProblem(code: "network", mayHaveArrived: false)
     static let badReply = RelayProblem(code: "bad-reply")
+    /// A relay from before phones could sign in with their own key.
+    static let tooOld = RelayProblem(code: "relay-too-old", text: "The relay does not know this app yet. It needs its update first.")
 }
 
 /// Lets a phone in for one socket.
@@ -128,10 +130,12 @@ struct URLSessionRelay: RelayCalls {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body.data
         // Read piece by piece: an endless reply must not fill the phone's memory.
-        var data = Data()
+        var data = Data(), status: Int?
         let trip = Trip()
         do {
-            for try await byte in try await session.bytes(for: request, delegate: trip).0 {
+            let (bytes, response) = try await session.bytes(for: request, delegate: trip)
+            status = (response as? HTTPURLResponse)?.statusCode
+            for try await byte in bytes {
                 data.append(byte)
                 guard data.count <= Self.maxReply else { throw RelayProblem.badReply }
             }
@@ -140,7 +144,12 @@ struct URLSessionRelay: RelayCalls {
         } catch let error as URLError where Self.unsent.contains(error.code) && !trip.hasLeft {
             throw RelayProblem.offline
         } catch { throw RelayProblem.network }
-        guard let reply = try? JSONValue(parsing: data) else { throw RelayProblem.badReply }
+        return try Self.read(data, status: status)
+    }
+
+    /// Every answer of the relay is JSON, also a no. Anything else comes from something in between, or from an old relay.
+    static func read(_ data: Data, status: Int?) throws -> JSONValue {
+        guard let reply = try? JSONValue(parsing: data) else { throw status == 404 ? RelayProblem.tooOld : RelayProblem.badReply }
         return reply
     }
 }

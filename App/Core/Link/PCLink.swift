@@ -206,7 +206,7 @@ final class SocketLink: PCLink {
         while !Task.isCancelled {
             onEvent?(.connecting)
             do {
-                let ticket = try await signIn.ticket(relay: link.relay, bridgeID: link.bridgeID, keys: keys, code: code)
+                let ticket = try await ticket(for: link, keys: keys, code: code)
                 try Task.checkCancellation()
                 guard ticket.channel.epoch >= link.highestEpoch else { throw RelayProblem.oldEpoch }
                 if let isOnline = ticket.isPCOnline { onEvent?(.presence(isOnline: isOnline)) }
@@ -275,6 +275,22 @@ final class SocketLink: PCLink {
         }
     }
 
+    /// A code that is over may be over because of this phone: the PC took it and the answer got lost. Then the
+    /// phone's own key gets in. The code stays with the pairing that follows, where the PC judges it again.
+    private func ticket(for link: SavedLink, keys: any DeviceKeys, code: LinkCode?) async throws -> Ticket {
+        do {
+            return try await signIn.ticket(relay: link.relay, bridgeID: link.bridgeID, keys: keys, code: code)
+        } catch let problem as RelayProblem where code != nil && RelayProblem.codeIsOver.contains(problem.code) {
+            do {
+                return try await signIn.ticket(relay: link.relay, bridgeID: link.bridgeID, keys: keys, code: nil)
+            } catch let other as RelayProblem where RelayProblem.passing.contains(other.code) {
+                throw other
+            } catch {
+                throw problem
+            }
+        }
+    }
+
     private func finish(wasLinking: Bool) {
         run = nil
         endSession()
@@ -289,10 +305,10 @@ final class SocketLink: PCLink {
         if isProven {
             erase()
         } else {
-            link.removal = denial.reason
+            link.removal = Refusal.words(denial.reason)
             keep(link)
         }
-        onEvent?(.removed(Refusal(code: .unlinked, text: denial.reason), isProven: isProven))
+        onEvent?(.removed(Refusal(code: .unlinked, text: Refusal.words(denial.reason)), isProven: isProven))
     }
 
     /// True when trying again by itself is no use.
@@ -305,44 +321,49 @@ final class SocketLink: PCLink {
             let phone = now().milliseconds
             onEvent?(.clockWrong((Double(phone) - Double(problem.now ?? phone)) / 1_000))
             return false
-        case "link-expired", "link-used":
+        case _ where isLinking && RelayProblem.codeIsOver.contains(problem.code):
             onEvent?(.linking(.expired))
             return true
         case "unlinked":
             return report(LinkSession.Denial(code: "unlinked", reason: problem.text, removal: problem.removal), isLinking: isLinking)
-        case "desktop-offline" where !isLinking, "rate-limited" where !isLinking:
-            onEvent?(.lost)
+        case "desktop-offline", "rate-limited":
+            // The code is still good. The relay says when it is over.
+            onEvent?(isLinking ? .linking(.waitingForPC(Refusal.words(problem.text))) : .lost)
+            return false
+        case "challenge-expired":
+            if !isLinking { onEvent?(.lost) }
             return false
         default:
             guard isLinking else {
-                onEvent?(.denied(Refusal(code: .other(problem.code), text: problem.text)))
+                onEvent?(.denied(Refusal(code: .other(problem.code), text: Refusal.words(problem.text))))
                 return false
             }
-            onEvent?(.linking(.failed(problem.text)))
+            onEvent?(.linking(.failed(Refusal.words(problem.text))))
             return true
         }
     }
 
     private func report(_ denial: LinkSession.Denial, isLinking: Bool) -> Bool {
+        let words = Refusal.words(denial.reason)
         switch denial.code {
         // The PC lost its place in this channel. A new proof puts it right.
         case "resync", "not-ready", "busy", "reused", "relay-unreachable": return false
-        case "link-expired", "link-used", "link-unknown":
+        case let code? where isLinking && RelayProblem.codeIsOver.contains(code):
             onEvent?(.linking(.expired))
             return true
         case "waiting-approval":
-            onEvent?(isLinking ? .linking(.waitingForPC(denial.reason)) : .denied(Refusal(code: .waitingForApproval, text: denial.reason)))
+            onEvent?(isLinking ? .linking(.waitingForPC(words)) : .denied(Refusal(code: .waitingForApproval, text: words)))
             return false
         default:
             if isLinking {
-                onEvent?(.linking(.failed(denial.reason)))
+                onEvent?(.linking(.failed(words)))
                 return true
             }
             if denial.code == "unlinked" {
                 remove(denial)
                 return true
             }
-            onEvent?(.denied(Refusal(code: .other(denial.code), text: denial.reason)))
+            onEvent?(.denied(Refusal(code: .other(denial.code), text: words)))
             return denial.code == "wrong-pc"
         }
     }
@@ -351,9 +372,18 @@ final class SocketLink: PCLink {
 extension Refusal {
     /// The saved link is there or not, but the phone cannot tell now.
     static let unreadable = Refusal(code: .other("unreadable"), text: "This iPhone could not read its link. Unlock it and open Apex again.")
+
+    /// A refusal always says something, also one that came without a sentence.
+    static func words(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "The PC did not accept this iPhone." : text
+    }
 }
 
 extension RelayProblem {
+    /// What is said about a code that links no more phones.
+    static let codeIsOver: Set<String> = ["link-expired", "link-used", "link-unknown"]
+    /// These say nothing about the phone or its code. The same again works later.
+    static let passing: Set<String> = ["network", "bad-reply", "rate-limited", "challenge-expired", "desktop-offline", "clock"]
     static let oldEpoch = RelayProblem(code: "old-epoch", text: "The connection to the PC is out of date. If this stays, remove the PC here and link it again.")
 }
 

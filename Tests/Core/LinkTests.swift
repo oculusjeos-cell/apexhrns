@@ -342,6 +342,195 @@ struct LinkTests {
         #expect(pc.connections == 1)
     }
 
+    // MARK: The code and the key
+
+    private func linking() throws -> (SocketLink, Ears) {
+        let link = phone()
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        return (link, ears)
+    }
+
+    /// The PC took the phone, and the answer got lost: the code is over and the phone is linked.
+    @Test(arguments: ["link-used", "link-expired", "link-unknown"])
+    func aLinkThatAlreadyLandedGoesOnWithTheKey(code: String) async throws {
+        pc.codeProblem = RelayProblem(code: code, text: "Over")
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.readies == 1 })
+        #expect(pc.asked == [true, false])
+        #expect(ears.linked == [false])
+        #expect(!ears.linking.contains(.expired))
+        #expect(vault.content?.channel != nil)
+        link.disconnect()
+    }
+
+    @Test(arguments: ["unknown-key", "unlinked", "brand-new"])
+    func aCodeAnotherPhoneUsedIsOver(code: String) async throws {
+        pc.codeProblem = RelayProblem(code: "link-used", text: "Used")
+        pc.keyProblem = RelayProblem(code: code, text: "No")
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.linking.last == .expired })
+        #expect(pc.asked == [true, false])
+        #expect(pc.connections == 0)
+        #expect(!link.isLinked)
+        #expect(vault.content == nil)
+    }
+
+    /// The key could not be tried, so nobody knows yet whether the link landed.
+    @Test func theKeyIsTriedAgainAfterABadMoment() async throws {
+        pc.codeProblem = RelayProblem(code: "link-used", text: "Used")
+        pc.keyProblem = .network
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.asked.count >= 4 })
+        #expect(!ears.linking.contains(.expired))
+        pc.keyProblem = nil
+        #expect(await eventually { ears.readies == 1 })
+        link.disconnect()
+    }
+
+    @Test(arguments: ["desktop-offline", "rate-limited", "challenge-expired", "bad-reply"])
+    func whatPassesKeepsTheCode(code: String) async throws {
+        pc.codeProblem = RelayProblem(code: code, text: "Not now")
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.asked.count >= 3 })
+        let shown: LinkingState = switch code {
+        case "challenge-expired": .linking
+        case "bad-reply": .noNetwork
+        default: .waitingForPC("Not now")
+        }
+        #expect(ears.linking.last == shown)
+        #expect(pc.asked.allSatisfy { $0 })
+        pc.codeProblem = nil
+        #expect(await eventually { ears.readies == 1 })
+        link.disconnect()
+    }
+
+    /// The PC could not tell the relay about the phone. The same code goes on.
+    @Test func aLinkThePCCouldNotFinishGoesOn() async throws {
+        pc.denial = ("relay-unreachable", "Try again with the same code.")
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.connections >= 2 })
+        #expect(ears.linking.allSatisfy { $0 == .linking })
+        pc.codeProblem = RelayProblem(code: "link-used", text: "Used")
+        pc.denial = nil
+        #expect(await eventually { ears.readies == 1 })
+        #expect(ears.linked == [false])
+        link.disconnect()
+    }
+
+    // MARK: Every no
+
+    enum Ending: CaseIterable { case lifeOver, signedOut, noReason, resync, closedOnly }
+
+    /// A connection lives a day, and the PC may ask for a new one at any time. None of it needs the code again.
+    @Test(arguments: Ending.allCases)
+    func aConnectionThatEndsProvesAgain(ending: Ending) async throws {
+        let (link, ears) = try await linked()
+        let before = vault.content
+        switch ending {
+        case .lifeOver:
+            pc.plain(["v": 1, "t": "deauth", "reason": "token expired"])
+            pc.drop(code: 4401, reason: "deauthorized: token expired")
+        case .signedOut:
+            pc.plain(["v": 1, "t": "deauth", "reason": "authorization changed"])
+            pc.drop(code: 4401, reason: "deauthorized: authorization changed")
+        case .noReason:
+            pc.plain(["v": 1, "t": "deauth"])
+            pc.drop(code: 4401)
+        case .resync: pc.refuse("resync", "Connect again.")
+        case .closedOnly: pc.drop(code: 1012, reason: "replaced by proved client")
+        }
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.asked == [true, false])
+        #expect(requests() == 1)
+        #expect(ears.removals.isEmpty)
+        #expect(vault.content == before)
+        link.disconnect()
+    }
+
+    nonisolated static let relayCodes = [
+        "bad-request", "rate-limited", "unknown-key", "unlinked", "challenge-expired", "bad-signature", "link-expired", "link-used", "link-unknown",
+        "desktop-offline", "too-many-phones", "not-delivered", "no-answer", "message-reused", "clock", "bad-message", "stale-revision",
+        "relay-too-old", "network", "bad-reply", "brand-new", "",
+    ]
+    /// Without a sentence of its own, each of these still shows one.
+    nonisolated static let quiet: Set<String> = ["rate-limited", "unlinked", "challenge-expired", "desktop-offline", "clock", "network", "bad-reply"]
+
+    /// Whatever the relay says, a linked phone keeps its keys, never counts as connected and comes back.
+    @Test(arguments: relayCodes)
+    func noWordOfTheRelayCostsTheLink(code: String) async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        let count = pc.asked.count
+        pc.signInProblem = RelayProblem(code: code)
+        pc.drop()
+        let isOver = code == "unlinked"
+        #expect(await eventually { pc.asked.count >= count + (isOver ? 1 : 2) })
+        #expect(await eventually { ears.removals == (isOver ? [false] : []) })
+        #expect(vault.content?.keys == before.keys)
+        #expect(vault.content?.channel == before.channel)
+        #expect(ears.readies == 1)
+        #expect(ears.linking == [.linking])
+        #expect(ears.denials.allSatisfy { !$0.text.isEmpty })
+        if !Self.quiet.contains(code) { #expect(ears.denials.last?.code == .other(code)) }
+        pc.signInProblem = nil
+        if !isOver { #expect(await eventually { ears.readies == 2 }) }
+        link.disconnect()
+    }
+
+    /// While linking, each of them ends in something the screen shows, or in another try.
+    @Test(arguments: relayCodes)
+    func noWordOfTheRelayLinks(code: String) async throws {
+        pc.signInProblem = RelayProblem(code: code)
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.asked.count >= 3 || ears.linking.count >= 2 })
+        #expect(ears.readies == 0)
+        #expect(ears.linked.isEmpty)
+        #expect(vault.content == nil)
+        #expect(!ears.linking.contains(.failed("")))
+        #expect(!ears.linking.contains(.waitingForPC("")))
+        link.disconnect()
+    }
+
+    nonisolated static let pcCodes = [
+        "bad-keys", "not-ready", "bad-proof", "reused", "waiting-approval", "list-unreadable", "busy", "proof-rejected", "save-failed",
+        "link-unknown", "link-expired", "link-used", "too-many-phones", "relay-unreachable", "resync", "brand-new", "",
+    ]
+
+    /// The PC's no comes in clear, so it is not proof of anything either.
+    @Test(arguments: pcCodes)
+    func noRefusalCostsTheLink(code: String) async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.denial = (code, "")
+        pc.askForProof()
+        #expect(await eventually { pc.connections >= 2 || !ears.denials.isEmpty })
+        #expect(vault.content?.keys == before.keys)
+        #expect(vault.content?.pcSigningKey == before.pcSigningKey)
+        #expect(ears.readies == 1)
+        #expect(ears.removals.isEmpty)
+        #expect(ears.linking == [.linking])
+        #expect(ears.denials.allSatisfy { !$0.text.isEmpty })
+        pc.denial = nil
+        // It waits on the open connection until the PC asks.
+        if code == "waiting-approval" { pc.askForProof() }
+        #expect(await eventually { ears.readies == 2 })
+        link.disconnect()
+    }
+
+    @Test(arguments: pcCodes)
+    func noRefusalLinks(code: String) async throws {
+        pc.denial = (code, "")
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.connections >= 2 || ears.linking.count >= 2 })
+        #expect(ears.readies == 0)
+        #expect(ears.linked.isEmpty)
+        #expect(vault.content == nil)
+        #expect(!ears.linking.contains(.failed("")))
+        #expect(!ears.linking.contains(.waitingForPC("")))
+        link.disconnect()
+    }
+
     // MARK: Removal
 
     /// The relay can say it, but it is not trusted to destroy anything.
@@ -461,6 +650,42 @@ struct SignInTests {
         let signature = try #require(relay.calls[1].1["signature"]?.string.flatMap { Data(base64URL: $0) })
         let signed = Pairing.deviceTicketBytes(bridgeID: bridge, keyID: Self.keys.keyID, clientID: Self.keys.clientID, challenge: "c-1")
         #expect(isSigned(signed, by: Self.keys.signingPublicKey, signature: signature))
+    }
+
+    /// The first link: a challenge first, and the signature covers it and the relay's half of the code.
+    @Test func signsTheChallengeForTheCodeToo() async throws {
+        let relay = ScriptedRelay { call, _ in call == .challenge ? ["ok": true, "challenge": "c-1"] : Self.reply() }
+        let code = try LinkCode(ScriptedPC().code)
+        _ = try await DeviceSignIn(relay: relay, now: { Date(milliseconds: Self.now) }).ticket(relay: Self.relay, bridgeID: code.bridgeID, keys: Self.keys, code: code)
+        #expect(relay.calls.map { $0.0 } == [.challenge, .link])
+        let body = relay.calls[1].1
+        #expect(body["challenge"]?.string == "c-1")
+        #expect(body["signingKey"]?.string == Self.keys.signingPublicKey.base64URL)
+        #expect(body["linkPart"]?.string == code.relayPart.base64URL)
+        let signature = try #require(body["signature"]?.string.flatMap { Data(base64URL: $0) })
+        let signed = Pairing.deviceLinkBytes(
+            bridgeID: code.bridgeID, keyID: Self.keys.keyID, clientID: Self.keys.clientID, challenge: "c-1", relayPart: code.relayPart
+        )
+        #expect(isSigned(signed, by: Self.keys.signingPublicKey, signature: signature))
+        // The relay gets only its own half.
+        #expect(!relay.calls.contains { $0.1.text.contains(code.secret.base64URL) || $0.1.text.contains(code.desktopPart.base64URL) })
+    }
+
+    /// Some answers are no JSON: an old relay's, and those of whatever stands in between.
+    @Test func anAnswerThatIsNoJSONIsNoYes() throws {
+        #expect(throws: RelayProblem.tooOld) { try URLSessionRelay.read(Data("not found".utf8), status: 404) }
+        for status in [200, 401, 429, 502, nil] as [Int?] {
+            #expect(throws: RelayProblem.badReply) { try URLSessionRelay.read(Data("ok".utf8), status: status) }
+        }
+        #expect(try URLSessionRelay.read(Data(#"{"ok":false,"code":"link-unknown"}"#.utf8), status: 404)["code"]?.string == "link-unknown")
+    }
+
+    @Test(arguments: [["ok": false], ["ok": "true", "ticket": "t"], [:], [], true, ["ok": 1]] as [JSONValue])
+    func aNoWithoutACodeIsStillANo(reply: JSONValue) async {
+        let relay = ScriptedRelay { _, _ in reply }
+        await #expect(throws: RelayProblem.badReply) {
+            try await DeviceSignIn(relay: relay).ticket(relay: Self.relay, bridgeID: "b", keys: Self.keys, code: nil)
+        }
     }
 
     @Test func followsTheRelaysClockWithinReason() throws {
@@ -623,6 +848,11 @@ struct QuickAnswerTests {
         #expect(try await answer(["ok": false, "code": "clock", "now": 0]) == .refused(code: "clock", text: nil))
         #expect(try await answer(["ok": false, "code": "no-deadline"]) == .refused(code: "no-deadline", text: nil))
         #expect(try await answer(["ok": false, "code": "needs-app", "error": "Open Apex"]) == .refused(code: "needs-app", text: "Open Apex"))
+        for code in ["invalid", "incomplete", "unsupported", "failed", "brand-new", ""] {
+            #expect(try await answer(["ok": false, "code": .string(code)]) == .refused(code: code, text: nil))
+        }
+        #expect(try await answer(["code": "allowed", "outcome": "allowed"]) == .refused(code: "allowed", text: nil))
+        #expect(try await answer(["ok": false, "code": "gone", "outcome": "expired", "stopped": true]) == .gone(.expired))
     }
 
     @Test func theSameMessageGoesAgainAFewTimes() async throws {

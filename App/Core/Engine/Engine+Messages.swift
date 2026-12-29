@@ -389,7 +389,8 @@ extension Engine {
         guard let item = match else { return }
         guard reply.ok else {
             if item.type == "approval.answer" { return answerRefused(item, reply) }
-            fail(item, ActionFailure(.refused, message: reply.error, canRetry: reply.canRetry ?? true))
+            if item.type == "ask.answer", reply.code == "gone" { return end(question: item.subject, .withdrawn) }
+            fail(item, ActionFailure(.refused, message: reply.error, canRetry: reply.canRetry ?? (item.type != "ask.answer" || reply.code == nil)))
             noteRefusal(item)
             return
         }
@@ -478,6 +479,7 @@ extension Engine {
             if old.isOpen {
                 let closed = board.closed.first { $0.id == old.id }
                 old.phase = .ended(closed?.outcome ?? .unknown, by: closed?.by)
+                old.wasStopped = closed?.wasStopped == true
                 endings[.approval(old.id)] = now.addingTimeInterval(Self.resultStay)
             }
             result.append(old)
@@ -498,6 +500,7 @@ extension Engine {
         guard let index = store.approvals.firstIndex(where: { $0.id == item.subject }) else { return }
         switch reply.code {
         case "gone":
+            store.approvals[index].wasStopped = reply.wasStopped
             end(item.subject, reply.outcome.flatMap { Approval.Outcome(rawValue: $0) } ?? .unknown, by: actor(reply.by))
             return
         case "changed": store.approvals[index].hasChanged = true

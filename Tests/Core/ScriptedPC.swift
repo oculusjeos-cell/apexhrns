@@ -22,6 +22,9 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     /// Set before connecting.
     var isOnline = true
     var signInProblem: RelayProblem?
+    /// The relay's no to the code only, and to the phone's own key only.
+    var codeProblem: RelayProblem?
+    var keyProblem: RelayProblem?
     var denial: (code: String?, reason: String)?
     /// Pretend the phone's proof is unknown, once or always.
     var rejectsNextProof = false
@@ -72,10 +75,14 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     // MARK: Relay
 
     private var phoneID = ""
+    private var asks: [Bool] = []
+    /// Every ticket asked for: true with the code, false with the phone's own key.
+    var asked: [Bool] { lock.withLock { asks } }
 
     func ticket(relay: URL, bridgeID: String, keys: any DeviceKeys, code: LinkCode?) async throws -> Ticket {
         try lock.withLock {
-            if let signInProblem { throw signInProblem }
+            asks.append(code != nil)
+            if let problem = signInProblem ?? (code == nil ? keyProblem : codeProblem) { throw problem }
             phoneID = keys.clientID
             return Ticket(value: "ticket", channel: channelID, clockOffset: 0, isPCOnline: isOnline)
         }
@@ -180,6 +187,9 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
         plain(["v": 1, "t": "pair.ready", "clientId": .string(phoneID), "nonce": .string(nonce), "salt": .string(salt)])
         if greets { say(["t": "ready", "app": "apex", "version": "4.2.0"]) }
     }
+
+    /// Out of nothing, as when the PC could not read a message.
+    func refuse(_ code: String, _ reason: String) { lock.withLock { deny(code, reason) } }
 
     private func deny(_ code: String?, _ reason: String) {
         var frame: [String: JSONValue] = ["v": 1, "t": "pair.denied", "clientId": .string(phoneID), "nonce": .string(nonce), "reason": .string(reason)]

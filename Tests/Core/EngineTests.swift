@@ -156,6 +156,44 @@ struct EngineConnectionTests {
         #expect(rig.store.diagnostics.total == 0)
     }
 
+    /// The PC's word for a request it does not know, or could not do. Without an ID it belongs to nothing.
+    @Test(arguments: ["unsupported", nil, "brand-new"] as [JSONValue?])
+    func aRequestThePCDoesNotKnowFails(code: JSONValue?) throws {
+        let rig = Rig.live()
+        rig.board([Rig.approval()])
+        rig.engine.answer(try #require(rig.store.approval("p1")), .deny, unlock: nil)
+        var answer: [String: JSONValue] = ["t": "protocol.error", "ok": false, "frameType": "approval.answer", "error": "No."]
+        answer["code"] = code
+        rig.link.say(.object(answer))
+        #expect(rig.store.approval("p1")?.phase == .sending(.deny))
+        answer["id"] = rig.link.last("approval.answer")?["id"]
+        rig.link.say(.object(answer))
+        guard case .notSent(.deny, let failure)? = rig.store.approval("p1")?.phase else {
+            Issue.record("Still waiting for an answer")
+            return
+        }
+        #expect(failure.message == "No.")
+        #expect(rig.store.link.phase == .live)
+    }
+
+    /// Pictures of the PC's browser and other things this version has no place for.
+    @Test func whatThisVersionDoesNotShowChangesNothing() {
+        let rig = Rig.live()
+        rig.link.forget()
+        rig.link.say(["v": 1, "t": "browser.frame", "sessionId": "c1", "data": "aGk="])
+        rig.link.say(["v": 1, "t": "media.chunk", "mediaId": "m1", "uploadId": "m1", "idx": 0, "index": 0, "total": 2, "checksumAlg": "fnv1a32", "checksum": "0", "slice": "aGk="])
+        rig.link.say(["v": 1, "t": "browser.fullframe", "id": "nobody-asked", "sessionId": "c1", "mediaId": "m1", "chunks": 2])
+        rig.link.say(["v": 1, "t": "browser.fullframe", "error": "capture failed"])
+        for type in ["accounts.state", "roadmap.capabilities.state", "elxr.panel.result", "brand.new"] { rig.link.say(["v": 1, "t": .string(type)]) }
+        #expect(rig.store.link.phase == .live)
+        #expect(rig.store.notices.isEmpty)
+        #expect(rig.link.reconnects == 0)
+        #expect(rig.link.sent.isEmpty)
+        #expect(rig.store.diagnostics.unknown["browser.fullframe"] == 2)
+        #expect(rig.store.diagnostics.unknown["media.chunk"] == 1)
+        #expect(rig.store.diagnostics.malformed.isEmpty)
+    }
+
     @Test func versionsThatDoNotFit() {
         let rig = Rig.live()
         rig.link.say(["t": "capabilities", "models": [], "protocolVersion": 1])
@@ -943,6 +981,36 @@ struct EngineAskTests {
         #expect(rig.store.approval("p1")?.phase == .ended(.expired, by: nil))
     }
 
+    @Test func aStoppedOneSaysSo() throws {
+        let (rig, _) = try waiting()
+        rig.board([], closed: [["id": "p1", "outcome": "expired", "by": "desktop", "stopped": true]])
+        #expect(rig.store.approval("p1")?.phase == .ended(.expired, by: .desktop))
+        #expect(rig.store.approval("p1")?.wasStopped == true)
+
+        let (late, approval) = try waiting()
+        late.engine.answer(approval, .deny, unlock: nil)
+        result(late, ok: false, ["code": "gone", "outcome": "expired", "by": "desktop", "stopped": true])
+        #expect(late.store.approval("p1")?.wasStopped == true)
+
+        let (timed, _) = try waiting()
+        timed.board([], closed: [["id": "p1", "outcome": "expired", "by": "desktop"]])
+        #expect(timed.store.approval("p1")?.wasStopped == false)
+    }
+
+    @Test(arguments: ["invalid", "incomplete", "desktop-only", "no-deadline", "needs-app", "unsupported", "clock", "brand-new", ""])
+    func noRefusalEndsARequestOrAllowsIt(code: String) throws {
+        let (rig, approval) = try waiting()
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
+        result(rig, ok: false, ["code": .string(code), "error": "No."])
+        guard case .notSent(.allow(.once), let failure)? = rig.store.approval("p1")?.phase else {
+            Issue.record("The screens were not told")
+            return
+        }
+        #expect(failure.reason == .refused)
+        #expect(failure.message == "No.")
+        #expect(rig.store.approval("p1")?.isOpen == true)
+    }
+
     @Test func leftWithoutAWord() throws {
         let (rig, _) = try waiting()
         rig.board([])
@@ -1059,6 +1127,23 @@ struct EngineAskTests {
         #expect(rig.store.question("q1")?.phase == .ended(.answeredHere))
         rig.wait(5)
         #expect(rig.store.questions.isEmpty)
+    }
+
+    @Test func aQuestionThatIsGoneEnds() {
+        let rig = Rig.live()
+        asked(rig)
+        rig.engine.answer("q1", .confirm(false), unlock: nil)
+        rig.link.say(["t": "ask.answer.result", "id": rig.link.last("ask.answer")?["id"] ?? .null, "askId": "q1", "ok": false, "code": "gone", "error": "Gone."])
+        #expect(rig.store.question("q1")?.phase == .ended(.withdrawn))
+    }
+
+    @Test(arguments: ["invalid", "incomplete", "needs-app", "unsupported", "brand-new"])
+    func noRefusalEndsAQuestion(code: String) {
+        let rig = Rig.live()
+        asked(rig)
+        rig.engine.answer("q1", .confirm(false), unlock: nil)
+        rig.link.say(["t": "ask.answer.result", "id": rig.link.last("ask.answer")?["id"] ?? .null, "askId": "q1", "ok": false, "code": .string(code), "error": "No."])
+        #expect(rig.store.question("q1")?.phase == .notSent(ActionFailure(.refused, message: "No.", canRetry: false)))
     }
 
     @Test func aQuestionIsTakenBack() {

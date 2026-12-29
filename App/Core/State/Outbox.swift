@@ -60,7 +60,8 @@ struct ReadingSpot: Equatable, Codable, Sendable {
 enum LinkingState: Equatable, Sendable {
     case scanning
     case linking
-    /// The PC wants a yes there first. Its own words.
+    /// Nothing to do on the phone but wait, and the words say for what: a yes on the PC, the PC itself, or the end
+    /// of too many tries. It goes on by itself.
     case waitingForPC(String)
     case expired
     case notAnApexCode

@@ -140,6 +140,23 @@ struct PushDeskTests {
         #expect(rig.store.reach.alerts == .on)
         rig.link.say(["t": "push.state", "alert": "token-refused", "start": "on"])
         #expect(rig.store.reach == AlertReach(alerts: .refused(code: "token-refused", text: nil), cards: .on))
+        rig.link.say(["t": "push.state", "alert": "none", "start": "none"])
+        #expect(rig.store.reach == AlertReach(alerts: .off, cards: .off))
+        rig.link.say(["t": "push.register.result", "id": id, "ok": true, "alerts": false])
+        #expect(rig.store.reach.alerts == .off)
+    }
+
+    /// Whatever it is called, a no is a no and has a state of its own.
+    @Test(arguments: ["invalid", "save-failed", "no-key", "key-refused", "token-refused", "apple-unreachable", "unsupported", "failed", "brand-new"])
+    func noRefusalReadsAsOn(code: String) {
+        let rig = Rig.live()
+        let desk = makeDesk(rig)
+        desk.setAlertToken(token)
+        let id = rig.link.last("push.register")?["id"] ?? .null
+        rig.link.say(["t": "push.register.result", "id": id, "ok": false, "code": .string(code), "error": "No.", "reason": "BadToken", "alerts": true])
+        #expect(rig.store.reach.alerts == .refused(code: code, text: "No."))
+        rig.link.say(["t": "push.state", "alert": .string(code), "start": .string(code)])
+        #expect(rig.store.reach == AlertReach(alerts: .refused(code: code, text: nil), cards: .refused(code: code, text: nil)))
     }
 
     /// A key that could not be saved must not leave: nothing sealed with it would open.
@@ -345,6 +362,10 @@ struct AlertTextTests {
         #expect(closed.body == "Allowed on the PC.")
         #expect(closed.category == nil)
         #expect(closed.info["approvalId"] == nil)
+        let stopped = try #require(try text(
+            "closed", ["kind": "question", "targetId": "q1", "outcome": "stopped", "by": "desktop", "phoneKeyId": "k", "sentAt": 1], collapse: AlertID.question("q1")
+        ))
+        #expect(stopped.body == "The chat was stopped.")
     }
 
     /// In every kind, and in the name of the chat too.
@@ -439,6 +460,7 @@ struct AlertTextTests {
     @Test func whatTheExtensionWroteIsKnownAgain() throws {
         let vault = MemoryNotifyVault(setup), content = try delivered(vault: vault)
         #expect(content.body == "npm test")
+        #expect(content.threadIdentifier == PushSeal.chatReference("c1"))
         let alert = try #require(VerifiedAlert(userInfo: content.userInfo, categoryIdentifier: content.categoryIdentifier, vault: vault))
         #expect(alert.category == .full)
         #expect(alert.approvalID == "p1")
