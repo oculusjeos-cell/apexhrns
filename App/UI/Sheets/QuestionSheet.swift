@@ -186,7 +186,7 @@ struct QuestionSheet: View {
         }
         .accessibilityElement(children: draft.wrappedValue.takesOther ? .contain : .combine)
         .accessibilityAddTraits(.isButton)
-        .group("other")
+        .accessibilityIdentifier("other")
     }
 
     @ViewBuilder
