@@ -109,7 +109,8 @@ struct LinkTests {
         #expect(await eventually { pc.messages.count == 10 })
         #expect(pc.messages.compactMap { $0["id"]?.string } == (0..<10).map(String.init))
         let counters = pc.frames.compactMap { (try? JSONValue(parsing: $0))?["counter"]?.int }
-        #expect(counters.count == 10)
+        // Two connections, and a greeting on each.
+        #expect(counters.count == 12)
         #expect(zip(counters, counters.dropFirst()).allSatisfy { $0 < $1 })
         #expect(pc.refused.isEmpty)
         link.disconnect()
@@ -415,6 +416,49 @@ struct LinkTests {
         pc.denial = nil
         #expect(await eventually { ears.readies == 1 })
         #expect(ears.linked == [false])
+        link.disconnect()
+    }
+
+    // MARK: The first sealed frame from the phone
+
+    enum Path: CaseIterable { case firstLink, relink, relinkAfterRemoval, firstLinkResumed, relinkResumed, backOnScreen, drop, newProof }
+
+    /// The PC drops a new phone that says nothing. The PC says nothing here either after `pair.ready`, and nobody touches the phone.
+    @Test(arguments: Path.allCases)
+    func theFirstWordComesFromThePhone(path: Path) async throws {
+        let waiting: LinkingState = .waitingForPC("Say yes on the PC.")
+        var link = phone()
+        var ears = Ears(link)
+        if path != .firstLink, path != .firstLinkResumed { (link, ears) = try await linked() }
+        if path == .relinkAfterRemoval {
+            try remove(nil, .socket)
+            #expect(await eventually { ears.removals == [false] })
+        }
+        if path == .firstLinkResumed || path == .relinkResumed {
+            pc.denial = ("waiting-approval", "Say yes on the PC.")
+            link.link(with: try LinkCode(pc.code))
+            #expect(await eventually { ears.linking.last == waiting })
+            link.disconnect()
+            pc.denial = nil
+        }
+        if path == .backOnScreen { link.disconnect() }
+        let before = (pc.greetings, ears.readies, ears.messages.count)
+        pc.greets = false
+
+        switch path {
+        case .firstLink, .relink, .relinkAfterRemoval: link.link(with: try LinkCode(pc.code))
+        case .firstLinkResumed, .relinkResumed, .backOnScreen: link.connect()
+        case .drop: pc.drop()
+        case .newProof: pc.askForProof()
+        }
+        #expect(await eventually(2) { pc.greetings == before.0 + 1 })
+        #expect(pc.refused.isEmpty)
+        #expect(pc.messages.isEmpty, "everything else waits for the PC's first sealed frame")
+        // Said, but not connected yet.
+        #expect(ears.readies == before.1)
+        #expect(ears.messages.count == before.2)
+        pc.say(["t": "ready", "app": "apex", "version": "4.2.0"])
+        #expect(await eventually { ears.readies == before.1 + 1 })
         link.disconnect()
     }
 

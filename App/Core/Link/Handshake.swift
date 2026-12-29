@@ -58,7 +58,7 @@ struct Handshake {
     private var attempt: Attempt?
     /// This connection's half of the next keys.
     private var salt: String?
-    /// There once the PC took the proof. Nothing goes out through it before a frame came in.
+    /// There once the PC took the proof. Only the greeting goes out through it before a frame came in.
     private var channel: SecureChannel?
     private(set) var isReady = false
     private var hasAskedAgain = false
@@ -106,7 +106,7 @@ struct Handshake {
             switch type {
             case "pair.challenge": return challenge(frame)
             case "pair.grant": return grant(frame)
-            case "pair.ready": return ready(frame)
+            case "pair.ready": return ready(frame, now: now)
             default: return denied(frame)
             }
         default: return [.ignored("plain.\(type.prefix(40))")]
@@ -205,12 +205,17 @@ struct Handshake {
     }
 
     /// The PC's sealed frames come right behind this one, so the keys are made before the next text is read.
-    private mutating func ready(_ frame: JSONValue) -> [Effect] {
+    ///
+    /// The PC drops a new phone that stays silent, so one goes back at once. It says nothing the relay may not know:
+    /// `pair.ready` came in clear, and what matters waits for the PC's first sealed frame.
+    private mutating func ready(_ frame: JSONValue, now: Int64) -> [Effect] {
         guard channel == nil, let salt, let stored, let pcSalt = frame["salt"]?.string, ChannelSalts.isValid(pcSalt),
               let shared = try? keys.sharedSecret(with: stored.desktopExchangeKey) else { return [.ignored("pair.ready")] }
         channel = SecureChannel(id: id, keys: ChannelKeys(shared: shared, id: id, salts: ChannelSalts(phone: salt, pc: pcSalt)))
         self.salt = nil
-        return []
+        let greeting: JSONValue = ["t": "app.state", "id": .string(UUID().uuidString.lowercased()), "active": true]
+        guard let sealed = try? channel?.seal(greeting.data, operationID: greeting["id"]?.string, now: now) else { return [] }
+        return [.send(sealed.json.text)]
     }
 
     private mutating func denied(_ frame: JSONValue) -> [Effect] {

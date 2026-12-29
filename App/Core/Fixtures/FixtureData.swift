@@ -327,6 +327,21 @@ struct FixtureData {
         return approval
     }
 
+    /// The folder a lasting yes would open.
+    static let openedFolder = #"D:\Entwürfe 2027\Rechnungen für Müller & Söhne\Neue Ablage (Kopie)\Quartal 3"#
+
+    func folderApproval() -> Approval {
+        lowApproval {
+            $0.id = "approval-folder"
+            $0.tool = "Write"
+            $0.title = "Write a file"
+            $0.effect = "Writes outside the project folder"
+            $0.fields = [Approval.Field(name: "file_path", value: Self.openedFolder + #"\übersicht.md"#)]
+            $0.isLasting = true
+            $0.warning = "Opens \(Self.openedFolder) for writing until Apex restarts."
+        }
+    }
+
     func appApproval() -> Approval {
         highApproval {
             $0 = Approval(

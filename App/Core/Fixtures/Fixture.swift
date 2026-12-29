@@ -11,7 +11,7 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
     // Linking
     case scanning, linking, linkWaiting, linkExpired, linkNotApex, linkNoNetwork
     // Approvals
-    case approvalLow, approvalHigh, approvalScopes, approvalTooLarge, approvalPCOnly, approvalApp, approvalNoLimit, approvalNoChat
+    case approvalLow, approvalHigh, approvalFolder, approvalScopes, approvalTooLarge, approvalPCOnly, approvalApp, approvalNoLimit, approvalNoChat
     case approvalSending, approvalNotSent, approvalChanged, approvalAllowedOnPC, approvalExpired, approvalsMany
     // Questions
     case questionConfirm, questionChoice, questionSeveral, questionText, questionForm, questionChange, questionUnknown, questionLater
@@ -74,6 +74,7 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
 
         case .approvalLow: make.show(store, [make.lowApproval()])
         case .approvalHigh: make.show(store, [make.highApproval()])
+        case .approvalFolder: make.show(store, [make.folderApproval()])
         case .approvalScopes: make.show(store, [make.lowApproval { $0.scopes = [.once, .always, .never] }])
         case .approvalTooLarge:
             make.show(store, [make.highApproval { $0.isComplete = false; $0.shownInFull = false }])

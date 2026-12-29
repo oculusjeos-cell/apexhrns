@@ -135,6 +135,18 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertNil(approval { $0.fields.append(.init(name: "notice", value: "Not checked")) }.warningText)
     }
 
+    func testAWarningThatNamesAFolderIsReadAndAnsweredInTheSheet() throws {
+        let store = Fixture.approvalFolder.store()
+        let approval = try XCTUnwrap(store.approvals.first)
+        let warning = try XCTUnwrap(approval.warningText)
+        XCTAssertTrue(warning.contains(FixtureData.openedFolder))
+        XCTAssertEqual(warning.markingHidden, warning, "nothing in a path is taken for something hidden")
+        XCTAssertTrue(approval.canAllow, "the sheet can answer it")
+        XCTAssertFalse(approval.canAllowOnCard)
+        XCTAssertTrue(approval.needsUnlock(for: .allow(.once)))
+        XCTAssertFalse(approval.needsUnlock(for: .deny))
+    }
+
     func testTheYesSaysHowFarItReaches() {
         XCTAssertEqual(approval().allowTitle(.once), "Allow once")
         XCTAssertEqual(approval { $0.isLasting = true }.allowTitle(.once), "Allow for this chat")

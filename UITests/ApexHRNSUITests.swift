@@ -98,6 +98,14 @@ final class ApexHRNSUITests: XCTestCase {
         show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned") { self.waitForAllow() }
         show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting") { self.waitForAllow() }
         XCTAssertTrue(app.buttons["Allow for this chat"].exists)
+        let folder = #"D:\Entwürfe 2027\Rechnungen für Müller & Söhne\Neue Ablage (Kopie)\Quartal 3"#
+        show("04m-approval-folder", "approvalFolder", "-route", "approval") { self.waitForAllow() }
+        let warning = sheet.descendants(matching: .any)["warning"].firstMatch
+        XCTAssertTrue(warning.label.contains(folder), "the folder is named whole: \(warning.label)")
+        XCTAssertTrue(sheet.buttons["allow"].isEnabled)
+        show("04n-approval-folder-largest-text", "approvalFolder", "-route", "approval", largest: true)
+        show("03t-ask-folder", "approvalFolder")
+        XCTAssertFalse(app.buttons["allow"].exists, "a yes that opens a folder is given in the sheet")
         show("04j-approval-largest-text", "approvalHigh", "-route", "approval", largest: true)
     }
 

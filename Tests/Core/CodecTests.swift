@@ -209,6 +209,18 @@ struct CodecTests {
         }
     }
 
+    @Test func aWarningThatNamesAFolderArrivesWhole() throws {
+        let path = #"D:\Entwürfe 2027\Neue Ablage (Kopie)\Quartal 3"#
+        let item = String(Self.approval.dropLast()) + #","warning":"Opens D:\\Entw\u00fcrfe 2027\\Neue Ablage (Kopie)\\Quartal 3 until Apex restarts."}"#
+        guard case .approvals(let board)? = try decode(#"{"t":"approvals.state","items":[\#(item)],"more":0,"closed":[]}"#).message else {
+            Issue.record("not a board")
+            return
+        }
+        let approval = try #require(board.items.first?.approval)
+        #expect(approval.warning == "Opens \(path) until Apex restarts.")
+        #expect(approval.hasWarning)
+    }
+
     @Test func aWarningIsReadFromItsOwnPlaceOnly() throws {
         for (more, warning, counts) in [
             (#","warning":"Outside the folder""#, "Outside the folder", true), (#","warning":"""#, nil, false), ("", nil, true),

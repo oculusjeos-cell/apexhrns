@@ -16,6 +16,7 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     private var request: P256.KeyAgreement.PrivateKey?
     private var knownPhone: (signing: Data, exchange: Data)?
     private var received: [JSONValue] = []
+    private var greetingCount = 0
     private var refusals: [FrameRefusal] = []
     private var wire: [String] = []
 
@@ -61,6 +62,8 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     }
 
     var messages: [JSONValue] { lock.withLock { received } }
+    /// Sealed `app.state` frames that opened. The phone sends one by itself with every proof the PC takes.
+    var greetings: Int { lock.withLock { greetingCount } }
     var types: [String] { messages.compactMap { $0["t"]?.string } }
     var refused: [FrameRefusal] { lock.withLock { refusals } }
     /// Every text the phone put on the wire, sealed or not.
@@ -218,7 +221,7 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
         }
         do throws(FrameRefusal) {
             guard let message = try channel?.open(frame, now: clock()) else { return }
-            received.append(message)
+            if message["t"]?.string == "app.state" { greetingCount += 1 } else { received.append(message) }
         } catch {
             refusals.append(error)
         }

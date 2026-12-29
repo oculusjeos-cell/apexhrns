@@ -396,6 +396,17 @@ struct AlertTextTests {
         #expect(Array("%\u{301}s".escapingPercent.unicodeScalars) == Array("%%\u{301}s".unicodeScalars))
     }
 
+    /// The whole folder is in the alert, and the yes is not.
+    @Test func aWarningThatNamesAFolderIsShownWholeAndNotAnsweredThere() throws {
+        let warning = #"Opens D:\Entwürfe 2027\Neue Ablage (Kopie)\Quartal 3 until Apex restarts."#
+        for more in [["warning": .string(warning)], ["warning": .string(warning), "lasting": true]] as [[String: JSONValue]] {
+            let alert = try approval(more)
+            #expect(alert.body.hasPrefix(warning + "\n"))
+            #expect(alert.info["warned"] == true)
+            #expect(alert.category != .full)
+        }
+    }
+
     @Test func aWarningIsShownFirst() throws {
         let alert = try approval(["warning": "Outside the folder"])
         #expect(alert.body == "Outside the folder\nnpm test")
