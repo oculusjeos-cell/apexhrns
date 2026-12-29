@@ -35,8 +35,7 @@ struct AskBar: View {
             .opensSheet("ask", in: space)
         }
         // The sheet of an ask that did not grow out of this card would show it again through its glass.
-        .opacity(isInSheet && router.source == nil ? 0 : 1)
-        .accessibilityHidden(isInSheet)
+        .opacity(router.sheetShown && router.source == nil && router.route?.isAsk == true ? 0 : 1)
         .animated(Motion.settle, value: ask?.id)
         .animated(Motion.snap, value: ask.map(isPill))
         .task(id: Leaving(id: ask?.id, outcome: ask?.outcome)) {
@@ -53,9 +52,6 @@ struct AskBar: View {
         .group("askBar")
         .accessibilitySortPriority(1)
     }
-
-    /// The ask is open in full above this bar.
-    private var isInSheet: Bool { router.sheetShown && router.route?.isAsk == true }
 
     private struct Leaving: Hashable {
         var id: Ask.ID?

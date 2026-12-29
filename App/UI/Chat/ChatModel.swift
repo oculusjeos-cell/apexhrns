@@ -15,6 +15,7 @@ final class ChatModel {
     var follows = true
     /// The person's message that is being written again.
     var editing: Entry.ID?
+    @ObservationIgnored let keeper = EndKeeper()
 
     init(id: Chat.ID, openSteps: Set<ToolStep.ID> = []) {
         self.id = id

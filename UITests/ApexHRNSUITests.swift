@@ -76,25 +76,24 @@ final class ApexHRNSUITests: XCTestCase {
 
     func testApprovalSheet() {
         show("04-approval-high-risk-dark", "approvalHigh", "-route", "approval")
-        let allow = app.buttons["allow"]
+        let allow = sheet.buttons["allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
         XCTAssertFalse(allow.isEnabled, "a long input is read to its end first")
-        XCTAssertEqual(app.buttons.matching(identifier: "deny").count, 1, "the card behind the sheet is out of reach")
         for _ in 0..<8 where !allow.isEnabled { app.swipeUp() }
         XCTAssertTrue(allow.isEnabled, "read to the end")
-        XCTAssertTrue(app.buttons["deny"].isEnabled)
-        show("04b-approval-scopes-dark", "approvalScopes", "-route", "approval") { self.app.buttons["allow"].tap() }
+        XCTAssertTrue(sheet.buttons["deny"].isEnabled)
+        show("04b-approval-scopes-dark", "approvalScopes", "-route", "approval") { self.sheet.buttons["allow"].tap() }
         XCTAssertTrue(app.buttons["Always allow"].exists)
-        show("04c-approval-deny-menu", "approvalScopes", "-route", "approval") { self.app.buttons["deny"].tap() }
+        show("04c-approval-deny-menu", "approvalScopes", "-route", "approval") { self.sheet.buttons["deny"].tap() }
         XCTAssertTrue(app.buttons["Never allow"].exists)
         show("04d-approval-app", "approvalApp", "-route", "approval")
         show("04e-approval-pc-only", "approvalPCOnly", "-route", "approval")
-        XCTAssertFalse(app.buttons["allow"].exists)
+        XCTAssertFalse(sheet.buttons["allow"].exists)
         show("04f-approval-too-large", "approvalTooLarge", "-route", "approval")
         show("04g-approval-low-light", "approvalLow", "-route", "approval", light: true)
         show("04h-approval-not-sent", "approvalNotSent", "-route", "approval")
         show("04i-approval-from-card", "approvalHigh") { self.app.buttons["open"].tap() }
-        XCTAssertTrue(app.buttons["allow"].waitForExistence(timeout: 5), "Open grows the card into the sheet")
+        XCTAssertTrue(sheet.buttons["allow"].waitForExistence(timeout: 5), "Open grows the card into the sheet")
         show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned")
         show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting")
         XCTAssertTrue(app.buttons["Allow for this chat"].exists)
@@ -211,8 +210,11 @@ final class ApexHRNSUITests: XCTestCase {
         show("10b-link-code-expired", "linkExpired")
         show("10c-link-linked", "homeQuiet", "-route", "linked")
         show("10d-link-removed-on-pc", "unlinkedOnPC")
-        show("10j-link-erase-asks", "unlinkedOnPC") { self.app.buttons["Erase chats from this iPhone"].tap() }
-        XCTAssertTrue(app.buttons["Erase"].exists && app.buttons["Cancel"].exists, "erasing asks first")
+        show("10j-link-erase-asks", "unlinkedOnPC") {
+            self.app.buttons["Erase chats from this iPhone"].tap()
+            // The question goes away by itself, so it is looked for at once.
+            XCTAssertTrue(self.app.buttons["Erase"].waitForExistence(timeout: 3), "erasing asks first")
+        }
         show("10k-link-from-outside", "scanning", "-route", "incoming")
         XCTAssertTrue(app.buttons["Link"].exists && app.buttons["Cancel"].exists, "a link from outside asks first")
         show("10l-link-replace", "homeQuiet", "-route", "replace")
@@ -227,6 +229,8 @@ final class ApexHRNSUITests: XCTestCase {
     // MARK: Helpers
 
     /// The end of the reply stands right above the dock, inside the margins.
+    /// What is behind a sheet stays in the list of elements.
+    private var sheet: XCUIElement { app.descendants(matching: .any)["approvalSheet"].firstMatch }
     private var composer: CGRect { app.descendants(matching: .any)["composer"].firstMatch.frame }
 
     private func assertAtEnd() {

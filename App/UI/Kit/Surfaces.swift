@@ -18,7 +18,7 @@ extension View {
     }
 
     /// The background behind a bar, for screens where text would still read through the soft edge.
-    func shade(_ edge: VerticalEdge) -> some View {
+    func shade(_ edge: VerticalEdge, isShown: Bool = true) -> some View {
         overlay(alignment: edge == .top ? .top : .bottom) {
             VStack(spacing: 0) {
                 if edge == .top { Color.clear.frame(height: 0).frame(maxWidth: .infinity).background(Ink.bg, ignoresSafeAreaEdges: .top) }
@@ -26,6 +26,7 @@ extension View {
                     .frame(height: edge == .top ? 12 : 24)
                 if edge == .bottom { Color.clear.frame(height: 0).frame(maxWidth: .infinity).background(Ink.bg, ignoresSafeAreaEdges: .bottom) }
             }
+            .opacity(isShown ? 1 : 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

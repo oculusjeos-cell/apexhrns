@@ -9,6 +9,7 @@ struct HomeView: View {
 
     @State private var search = ""
     @State private var isSearching = false
+    @State private var isScrolled = false
     @State private var confirmsDelete: Chat.ID?
 
     var body: some View {
@@ -40,6 +41,8 @@ struct HomeView: View {
         .background(Ink.bg)
         .softEdges()
         .shade(.bottom)
+        .shade(.top, isShown: isScrolled)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { isScrolled = $1 }
         .refreshable { await refresh() }
         .overlay {
             if !search.isEmpty, active.isEmpty, days.isEmpty { ContentUnavailableView.search(text: search) }

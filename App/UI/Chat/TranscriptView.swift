@@ -21,6 +21,7 @@ struct TranscriptView: View {
             }
             // The margin is inside the entries: scrolling to one aligns its edge with the edge of the screen.
             .scrollTargetLayout()
+            .background { EndProbe(keeper: model.keeper) { model.keeper.settle(follows: model.follows) } }
             .padding(.top, 14)
             .padding(.bottom, 20)
         }

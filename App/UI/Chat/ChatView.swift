@@ -35,7 +35,10 @@ struct ChatView: View {
             .defaultScrollAnchor(model.follows ? .bottom : .top, for: .sizeChanges)
             .defaultScrollAnchor(.top, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
-            .onScrollPhaseChange { _, phase in isTouched = phase != .idle && phase != .animating }
+            .onScrollPhaseChange { _, phase in
+                isTouched = phase != .idle && phase != .animating
+                model.keeper.isResting = phase == .idle
+            }
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.visibleRect.maxY >= geometry.contentSize.height + geometry.contentInsets.bottom - 48
             } action: { _, atEnd in
@@ -43,8 +46,13 @@ struct ChatView: View {
                 if atEnd { model.follows = true } else if isTouched { model.follows = false }
             }
             // The dock grows with the keyboard, a draft or an ask. The end stays above it.
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.bottom } action: { _, _ in keepToEnd() }
-            .task { keepToEnd() }
+            .onScrollGeometryChange(for: CGFloat.self, of: EndKeeper.distance) { _, distance in
+                model.keeper.moved(to: distance, follows: model.follows)
+            }
+            .task {
+                try? await Task.sleep(for: .milliseconds(400))
+                model.keeper.shown()
+            }
             .softEdges()
             .shade(.top)
             .shade(.bottom)
@@ -70,10 +78,6 @@ struct ChatView: View {
             .onDisappear { remote.actions.closeChat(id) }
             .onChange(of: chat == nil) { _, isGone in if isGone { router.path = [] } }
             .group("chat")
-    }
-
-    private func keepToEnd() {
-        if model.follows, !isTouched { position.scrollTo(edge: .bottom) }
     }
 
     private func latest(_ chat: Chat?) -> some View {
