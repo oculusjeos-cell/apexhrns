@@ -5,6 +5,8 @@ import SwiftUI
 enum Ink {
     static let bg = Color("Tokens/bg")
     static let elev = Color("Tokens/elev")
+    /// Behind a partial sheet.
+    static let sheet = Color("Tokens/sheet")
     static let elev2 = Color("Tokens/elev2")
     static let bubble = Color("Tokens/bubble")
     static let label = Color("Tokens/label")

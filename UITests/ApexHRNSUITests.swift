@@ -132,12 +132,20 @@ final class ApexHRNSUITests: XCTestCase {
     func testApprovalWarnings() {
         show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned") { self.waitForAllow() }
         show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting") { self.waitForAllow() }
-        XCTAssertTrue(app.buttons["Allow for this chat"].waitForExistence(timeout: 10))
+        assertLasting()
         let folder = #"D:\Entwürfe 2027\Rechnungen für Müller & Söhne\Neue Ablage (Kopie)\Quartal 3"#
         show("04m-approval-folder", "approvalFolder", "-route", "approval") { self.waitForAllow() }
         let warning = sheet.descendants(matching: .any)["warning"].firstMatch
         XCTAssertTrue(warning.label.contains(folder), "the folder is named whole: \(warning.label)")
         XCTAssertTrue(sheet.buttons["allow"].isEnabled)
+        assertLasting()
+    }
+
+    /// The app names neither how far nor how long. That is for the PC's warning.
+    private func assertLasting() {
+        XCTAssertEqual(sheet.buttons["allow"].label, "Allow")
+        let row = sheet.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Lasts' AND label CONTAINS 'Beyond this request'"))
+        XCTAssertTrue(row.firstMatch.exists, "the row says that it lasts")
     }
 
     func testApprovalLargestText() {

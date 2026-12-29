@@ -86,7 +86,7 @@ struct FittedPage<Content: View, Foot: View>: View {
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: PagePlace.self, of: PagePlace.init) { _, new in place(new) }
         .softEdges()
-        // The glass has no background to put behind the foot, so the page itself ends above it.
+        // Nothing is drawn behind the foot, so the page itself ends above it.
         .mask {
             VStack(spacing: 0) {
                 Color.black.ignoresSafeArea(edges: .top)
