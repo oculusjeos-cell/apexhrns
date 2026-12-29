@@ -90,10 +90,12 @@ struct AskSubline: View {
                 if approval.unsent != nil, !approval.hasChanged {
                     NotSentTag()
                 } else {
-                    HStack(spacing: 6) {
+                    let isStacked = typeSize.isAccessibilitySize
+                    let layout = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+                    layout {
                         if approval.hasChanged {
                             Text("Changed").font(.subheadline.weight(.semibold)).foregroundStyle(Ink.amber)
-                            Text("·")
+                            if !isStacked { Text("·") }
                         }
                         if approval.risk == .high {
                             HStack(spacing: 4) {
@@ -102,7 +104,7 @@ struct AskSubline: View {
                             }
                             .fontWeight(.semibold)
                             .foregroundStyle(Ink.red)
-                            if let folder { Text("· \(folder)") }
+                            if let folder { Text(isStacked ? folder : "· \(folder)") }
                         } else {
                             Text([folder, "low risk"].compactMap { $0 }.joined(separator: " · "))
                         }

@@ -46,9 +46,7 @@ struct ChatView: View {
                 if atEnd { model.follows = true } else if isTouched { model.follows = false }
             }
             // The dock grows with the keyboard, a draft or an ask. The end stays above it.
-            .onScrollGeometryChange(for: CGFloat.self, of: EndKeeper.distance) { _, distance in
-                model.keeper.moved(to: distance, follows: model.follows)
-            }
+            .onScrollGeometryChange(for: EndKeeper.Place.self, of: EndKeeper.place) { _, place in model.keeper.moved(to: place) }
             .task {
                 try? await Task.sleep(for: .milliseconds(400))
                 model.keeper.shown()

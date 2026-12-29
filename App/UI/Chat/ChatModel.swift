@@ -20,6 +20,7 @@ final class ChatModel {
     init(id: Chat.ID, openSteps: Set<ToolStep.ID> = []) {
         self.id = id
         self.openSteps = openSteps
+        keeper.follows = { [weak self] in self?.follows == true }
     }
 
     /// Opening something in the middle must not push it away from under the finger.

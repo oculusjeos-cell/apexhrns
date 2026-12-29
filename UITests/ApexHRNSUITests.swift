@@ -86,16 +86,16 @@ final class ApexHRNSUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Always allow"].exists)
         show("04c-approval-deny-menu", "approvalScopes", "-route", "approval") { self.sheet.buttons["deny"].tap() }
         XCTAssertTrue(app.buttons["Never allow"].exists)
-        show("04d-approval-app", "approvalApp", "-route", "approval")
+        show("04d-approval-app", "approvalApp", "-route", "approval") { self.waitForAllow() }
         show("04e-approval-pc-only", "approvalPCOnly", "-route", "approval")
         XCTAssertFalse(sheet.buttons["allow"].exists)
         show("04f-approval-too-large", "approvalTooLarge", "-route", "approval")
-        show("04g-approval-low-light", "approvalLow", "-route", "approval", light: true)
-        show("04h-approval-not-sent", "approvalNotSent", "-route", "approval")
+        show("04g-approval-low-light", "approvalLow", "-route", "approval", light: true) { self.waitForAllow() }
+        show("04h-approval-not-sent", "approvalNotSent", "-route", "approval") { self.waitForAllow() }
         show("04i-approval-from-card", "approvalHigh") { self.app.buttons["open"].tap() }
         XCTAssertTrue(sheet.buttons["allow"].waitForExistence(timeout: 5), "Open grows the card into the sheet")
-        show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned")
-        show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting")
+        show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned") { self.waitForAllow() }
+        show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting") { self.waitForAllow() }
         XCTAssertTrue(app.buttons["Allow for this chat"].exists)
         show("04j-approval-largest-text", "approvalHigh", "-route", "approval", largest: true)
     }
@@ -141,6 +141,12 @@ final class ApexHRNSUITests: XCTestCase {
         }
         show("02q-chat-largest-text", "chatFinished", largest: true)
         XCTAssertLessThan(app.buttons["more"].firstMatch.frame.maxY, composer.minY, "opens at the end")
+        // Rows this tall are measured late, so opening is repeated.
+        for turn in 1...4 {
+            show("02q-again-\(turn)", "chatFinished", largest: true)
+            let end = app.buttons["more"].firstMatch.frame
+            XCTAssertTrue(end.maxY < composer.minY && end.minY > composer.minY - 200, "opens at the end: \(end)")
+        }
         show("02r-chat-scrolled-up", "chatStreaming") {
             self.app.swipeDown()
             self.app.swipeDown()
@@ -231,6 +237,11 @@ final class ApexHRNSUITests: XCTestCase {
     /// The end of the reply stands right above the dock, inside the margins.
     /// What is behind a sheet stays in the list of elements.
     private var sheet: XCUIElement { app.descendants(matching: .any)["approvalSheet"].firstMatch }
+    /// A short request can be allowed a moment after it opened.
+    private func waitForAllow() {
+        let isOn = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: sheet.buttons["allow"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [isOn], timeout: 6), .completed, "Allow turns on")
+    }
     private var composer: CGRect { app.descendants(matching: .any)["composer"].firstMatch.frame }
 
     private func assertAtEnd() {

@@ -57,12 +57,20 @@ struct FittedPage<Content: View, Foot: View>: View {
     var body: some View {
         ScrollView {
             content
+                .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .softEdges()
+        // The glass has no background to put behind the foot, so the page itself ends above it.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black.ignoresSafeArea(edges: .top)
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
+            }
+        }
         .bottomBar {
             foot.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
         }

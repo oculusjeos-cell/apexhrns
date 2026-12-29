@@ -20,7 +20,7 @@ struct ApprovalSheet: View {
                     } foot: {
                         foot(approval, isOver: !approval.isOpen || (urgency == .over && approval.sending == nil))
                             .padding(.horizontal, 24)
-                            .padding(.top, 12)
+                            .padding(.top, 4)
                             .padding(.bottom, 12)
                     }
                 }
