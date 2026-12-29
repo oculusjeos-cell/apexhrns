@@ -86,12 +86,13 @@ final class ApexHRNSUITests: XCTestCase {
 
     func testApprovalSheet() {
         show("04-approval-high-risk-dark", "approvalHigh", "-route", "approval")
-        let allow = sheet.buttons["allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 10))
-        XCTAssertFalse(allow.isEnabled, "a long input is read to its end first")
-        for _ in 0..<8 where !allow.isEnabled { app.swipeUp() }
-        waitForAllow()
-        XCTAssertTrue(sheet.buttons["deny"].isEnabled)
+        readToTheEnd()
+    }
+
+    /// All of it is on screen, so nobody has to scroll before Allow turns on.
+    func testAllowWhenTheRequestFits() {
+        show("04o-approval-fits", "approvalLow", "-route", "approval") { self.waitForAllow() }
+        show("04p-approval-fits-largest-text", "approvalLow", "-route", "approval", "-mark", "brief", largest: true) { self.waitForAllow() }
     }
 
     func testApprovalScopes() {
@@ -131,6 +132,7 @@ final class ApexHRNSUITests: XCTestCase {
         show("03t-ask-folder", "approvalFolder")
         XCTAssertFalse(app.buttons["allow"].exists, "a yes that opens a folder is given in the sheet")
         show("04j-approval-largest-text", "approvalHigh", "-route", "approval", largest: true)
+        readToTheEnd()
     }
 
     func testQuestionSheet() {
@@ -303,6 +305,16 @@ final class ApexHRNSUITests: XCTestCase {
     /// The end of the reply stands right above the dock, inside the margins.
     /// What is behind a sheet stays in the list of elements.
     private var sheet: XCUIElement { app.descendants(matching: .any)["approvalSheet"].firstMatch }
+    /// Allow stays off until the end of a long request was on screen.
+    private func readToTheEnd() {
+        let allow = sheet.buttons["allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(allow.isEnabled, "a long input is read to its end first")
+        XCTAssertTrue(sheet.buttons["deny"].isEnabled)
+        for _ in 0..<30 where !allow.isEnabled { app.swipeUp(velocity: .fast) }
+        waitForAllow()
+    }
     /// A short request can be allowed a moment after it opened.
     private func waitForAllow() {
         let isOn = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: sheet.buttons["allow"].firstMatch)

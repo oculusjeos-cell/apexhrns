@@ -51,7 +51,7 @@ struct Stage {
     default: nil
     }
 
-    /// `-mark`: `warned`, `lasting` or `loosens`, for what no fixture holds.
+    /// `-mark`: `warned`, `brief`, `lasting` or `loosens`, for what no fixture holds.
     var mark = UserDefaults.standard.string(forKey: "mark")
 
     private static let otherPC = "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=" + String(repeating: "ab", count: 32)
@@ -64,6 +64,11 @@ struct Stage {
             // One of its own inputs has the same name, and is only an input.
             store.approvals[0].warning = "This command was not checked before."
             store.approvals[0].fields.append(.init(name: "warning", value: "none"))
+        case "brief" where !store.approvals.isEmpty:
+            // So little that it fits on screen at the largest text size too.
+            store.approvals[0].chatID = "chat-older"
+            store.approvals[0].effect = ""
+            store.approvals[0].fields = [.init(name: "command", value: "ls")]
         case "lasting" where !store.approvals.isEmpty:
             store.approvals[0].effect = "Allows writing in this folder"
             store.approvals[0].isLasting = true
