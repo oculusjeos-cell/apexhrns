@@ -140,8 +140,6 @@ private struct Linked: View {
                 .tint(Ink.label)
                 .presentationDetents(router.detents, selection: $router.detent)
                 .presentationDragIndicator(.visible)
-                // Through glass, the colours of the screen behind would tint the answers.
-                .presentationBackground(Ink.sheet)
         }
     }
 
