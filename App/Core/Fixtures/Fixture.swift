@@ -64,7 +64,7 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
             let empty = AppStore()
             empty.linking = switch self {
             case .linking: .linking
-            case .linkWaiting: .waitingForPC("Allow this phone on the PC first.")
+            case .linkWaiting: .waitingForPC("The PC is offline.")
             case .linkExpired: .expired
             case .linkNotApex: .notAnApexCode
             case .linkNoNetwork: .noNetwork

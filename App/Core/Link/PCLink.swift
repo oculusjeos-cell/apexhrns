@@ -325,8 +325,8 @@ final class SocketLink: PCLink {
     /// A code that is over may be over because of this phone: the PC took it and the answer got lost. Then the
     /// phone's own key gets in. The code stays with the pairing that follows, where the PC judges it again.
     ///
-    /// `keyFirst`: the relay took the code before the app went away, so it is not handed over again unless the relay
-    /// says it does not know the phone.
+    /// `keyFirst`: the relay took the code before the app went away. It only learns the key once the PC has checked this
+    /// phone's request, and until then the same key may hand over the same code again.
     private func ticket(for link: SavedLink, keys: any DeviceKeys, code: LinkCode?, keyFirst: Bool) async throws -> Ticket {
         if keyFirst {
             do {

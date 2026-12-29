@@ -97,7 +97,7 @@ struct Stage {
             store.link.fingerprint = String(repeating: "g", count: 42) + "A"
             router.incoming = LinkQuestion(Self.otherPC, current: store.link.fingerprint)
             router.show(.replace)
-        case "replacing": store.linking = .waitingForPC("Allow this phone on the PC first.")
+        case "replacing": store.linking = .linking
         case "pc": router.show(.pc)
         default: break
         }

@@ -492,7 +492,7 @@ struct LinkTests {
         link.disconnect()
     }
 
-    /// Whoever walks to the PC to say yes puts the phone away.
+    /// A call or another app may come in between.
     @Test func linkingGoesOnAfterTheAppWasAway() async throws {
         pc.denial = ("waiting-approval", "Say yes on the PC.")
         let (link, ears) = try linking()
