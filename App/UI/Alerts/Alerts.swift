@@ -132,7 +132,8 @@ final class Alerts: NSObject {
         content.title = title
         content.body = body.escapingPercent
         content.categoryIdentifier = category?.rawValue ?? ""
-        content.threadIdentifier = alert.chatID ?? ""
+        // The same reference the PC's pushes carry, so one chat stays one group.
+        content.threadIdentifier = alert.chatID.map(PushSeal.chatReference) ?? ""
         content.interruptionLevel = isUrgent ? .timeSensitive : .active
         // Never a full one: what this phone writes itself carries no Allow.
         if category == .limited { content.userInfo = alert.userInfo(for: .limited) }
