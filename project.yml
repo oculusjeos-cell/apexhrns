@@ -95,3 +95,6 @@ schemes:
     test:
       config: Debug
       targets: [ApexHRNSTests, ApexHRNSUITests]
+      # The UI tests take their own pictures. A video of every test slows a busy Mac down until launches fail.
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots

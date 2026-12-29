@@ -8,6 +8,8 @@ struct ApprovalSheet: View {
     let id: Approval.ID
     /// The digest whose end was on screen. Allow waits for it to be this one.
     @State private var read: String?
+    /// All of it is on screen at once, so there is no end to scroll to.
+    @State private var isWhole = false
     /// Keeps the page whole while it fades after the PC dropped the request.
     @State private var last: Approval?
 
@@ -22,6 +24,8 @@ struct ApprovalSheet: View {
                             .padding(.horizontal, 24)
                             .padding(.top, 4)
                             .padding(.bottom, 12)
+                    } fits: {
+                        isWhole = $0
                     }
                 }
             }
@@ -160,7 +164,7 @@ struct ApprovalSheet: View {
                     }
                 }
             }
-            .disabled(!isSteady || read != approval.digest || approval.sending != nil)
+            .disabled(!isSteady || !(isWhole || read == approval.digest) || approval.sending != nil)
         }
     }
 }

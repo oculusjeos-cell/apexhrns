@@ -89,7 +89,7 @@ struct FixtureData {
             if step.status == .running { step.status = ending == .finished ? .done : .failed }
             return step
         }
-        if ending == .finished { last.text += " All 96 tests pass, and the invoice totals match to the cent." }
+        if ending == .finished { last.text += " them. All 96 tests pass, and the invoice totals match to the cent." }
         last.ending = ending
         transcript.entries[3] = last
     }

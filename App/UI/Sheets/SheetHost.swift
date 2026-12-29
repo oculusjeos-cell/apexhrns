@@ -51,8 +51,11 @@ struct FittedPage<Content: View, Foot: View>: View {
     @Environment(Router.self) private var router
     @ViewBuilder let content: Content
     @ViewBuilder let foot: Foot
+    /// Whether the page shows all of its content without scrolling.
+    var fits: (Bool) -> Void = { _ in }
     @State private var contentHeight: CGFloat = 0
     @State private var footHeight: CGFloat = 0
+    @State private var space = CGSize.zero
 
     var body: some View {
         ScrollView {
@@ -63,6 +66,8 @@ struct FittedPage<Content: View, Foot: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
+        // The height, and below it what is inset.
+        .onGeometryChange(for: CGSize.self) { CGSize(width: $0.safeAreaInsets.bottom, height: $0.size.height) } action: { space = $0 }
         .softEdges()
         // The glass has no background to put behind the foot, so the page itself ends above it.
         .mask {
@@ -77,6 +82,14 @@ struct FittedPage<Content: View, Foot: View>: View {
         .onChange(of: contentHeight + footHeight + router.pinned, initial: true) { _, height in
             if contentHeight > 0 { router.fit(height) }
         }
+        .onChange(of: isWhole, initial: true) { _, isWhole in fits(isWhole) }
+    }
+
+    private var isWhole: Bool {
+        // What the foot covers is no room, whether the system counts it as inset or not.
+        let room = space.width >= footHeight ? space.height : space.height - footHeight
+        // The last 8 points are empty.
+        return contentHeight > 0 && footHeight > 0 && contentHeight <= room + 8
     }
 }
 

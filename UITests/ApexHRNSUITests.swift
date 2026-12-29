@@ -18,6 +18,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("01b-home-working", "homeWorking")
         show("01c-home-quiet", "homeQuiet")
         show("01d-home-empty", "homeEmpty")
+    }
+
+    func testHomeMore() {
         show("01e-home-cached", "homeCached")
         show("01f-home-largest-text", "homeBusy", "-lower", "YES", largest: true)
         show("01g-home-search", "homeQuiet") {
@@ -42,12 +45,15 @@ final class ApexHRNSUITests: XCTestCase {
 
     func testAskBar() {
         show("03-approval-in-app-dark", "approvalLow")
-        XCTAssertTrue(app.buttons["allow"].exists, "a short low risk request can be allowed from the bar")
+        XCTAssertTrue(app.buttons["allow"].waitForExistence(timeout: 10), "a short low risk request can be allowed from the bar")
         show("03b-ask-sending-dark", "approvalSending")
         show("03d-ask-not-sent-dark", "approvalNotSent")
         show("03e-ask-high-risk", "approvalHigh")
         XCTAssertFalse(app.buttons["allow"].exists, "the bar never allows a high risk request")
-        XCTAssertTrue(app.buttons["open"].exists)
+        XCTAssertTrue(app.buttons["open"].waitForExistence(timeout: 10))
+    }
+
+    func testAskBarWithoutAllow() {
         show("03f-ask-pc-only", "approvalPCOnly")
         XCTAssertFalse(app.buttons["allow"].exists || app.buttons["open"].exists)
         show("03g-ask-too-large", "approvalTooLarge")
@@ -56,6 +62,9 @@ final class ApexHRNSUITests: XCTestCase {
         XCTAssertFalse(app.buttons["allow"].exists, "a request that changed is read in the sheet")
         show("03p-ask-app", "approvalApp")
         XCTAssertFalse(app.buttons["allow"].exists, "an app prompt is read in the sheet")
+    }
+
+    func testAskBarMore() {
         show("03i-ask-many", "approvalsMany")
         show("03j-ask-largest-text", "approvalLow", largest: true)
         show("03k-ask-home-light", "approvalLow", "-route", "home", light: true)
@@ -68,41 +77,56 @@ final class ApexHRNSUITests: XCTestCase {
         XCTAssertFalse(app.buttons["allow"].exists, "a yes that lasts is given in the sheet")
     }
 
-    /// Results leave the bar by themselves, so these are taken at once.
+    /// Results leave the bar by themselves, `-keep` holds them for the picture.
     func testAskOutcomes() {
-        show("03c-ask-allowed-on-pc", "approvalAllowedOnPC", settle: 0)
-        show("03o-ask-expired", "approvalExpired", settle: 0)
-        show("03s-ask-stopped", "approvalExpired", "-mark", "stopped", settle: 0)
+        show("03c-ask-allowed-on-pc", "approvalAllowedOnPC", "-keep", "YES")
+        show("03o-ask-expired", "approvalExpired", "-keep", "YES")
+        show("03s-ask-stopped", "approvalExpired", "-mark", "stopped", "-keep", "YES")
     }
 
     func testApprovalSheet() {
         show("04-approval-high-risk-dark", "approvalHigh", "-route", "approval")
         let allow = sheet.buttons["allow"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
         XCTAssertFalse(allow.isEnabled, "a long input is read to its end first")
         for _ in 0..<8 where !allow.isEnabled { app.swipeUp() }
-        XCTAssertTrue(allow.isEnabled, "read to the end")
+        waitForAllow()
         XCTAssertTrue(sheet.buttons["deny"].isEnabled)
-        show("04b-approval-scopes-dark", "approvalScopes", "-route", "approval") { self.sheet.buttons["allow"].tap() }
-        XCTAssertTrue(app.buttons["Always allow"].exists)
+    }
+
+    func testApprovalScopes() {
+        show("04b-approval-scopes-dark", "approvalScopes", "-route", "approval") {
+            self.waitForAllow()
+            self.sheet.buttons["allow"].tap()
+        }
+        XCTAssertTrue(app.buttons["Always allow"].waitForExistence(timeout: 10))
         show("04c-approval-deny-menu", "approvalScopes", "-route", "approval") { self.sheet.buttons["deny"].tap() }
-        XCTAssertTrue(app.buttons["Never allow"].exists)
+        XCTAssertTrue(app.buttons["Never allow"].waitForExistence(timeout: 10))
         show("04d-approval-app", "approvalApp", "-route", "approval") { self.waitForAllow() }
         show("04e-approval-pc-only", "approvalPCOnly", "-route", "approval")
         XCTAssertFalse(sheet.buttons["allow"].exists)
         show("04f-approval-too-large", "approvalTooLarge", "-route", "approval")
+    }
+
+    func testApprovalShort() {
         show("04g-approval-low-light", "approvalLow", "-route", "approval", light: true) { self.waitForAllow() }
         show("04h-approval-not-sent", "approvalNotSent", "-route", "approval") { self.waitForAllow() }
         show("04i-approval-from-card", "approvalHigh") { self.app.buttons["open"].tap() }
-        XCTAssertTrue(sheet.buttons["allow"].waitForExistence(timeout: 5), "Open grows the card into the sheet")
+        XCTAssertTrue(sheet.buttons["allow"].waitForExistence(timeout: 10), "Open grows the card into the sheet")
+    }
+
+    func testApprovalWarnings() {
         show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned") { self.waitForAllow() }
         show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting") { self.waitForAllow() }
-        XCTAssertTrue(app.buttons["Allow for this chat"].exists)
+        XCTAssertTrue(app.buttons["Allow for this chat"].waitForExistence(timeout: 10))
         let folder = #"D:\Entwürfe 2027\Rechnungen für Müller & Söhne\Neue Ablage (Kopie)\Quartal 3"#
         show("04m-approval-folder", "approvalFolder", "-route", "approval") { self.waitForAllow() }
         let warning = sheet.descendants(matching: .any)["warning"].firstMatch
         XCTAssertTrue(warning.label.contains(folder), "the folder is named whole: \(warning.label)")
         XCTAssertTrue(sheet.buttons["allow"].isEnabled)
+    }
+
+    func testApprovalLargestText() {
         show("04n-approval-folder-largest-text", "approvalFolder", "-route", "approval", largest: true)
         show("03t-ask-folder", "approvalFolder")
         XCTAssertFalse(app.buttons["allow"].exists, "a yes that opens a folder is given in the sheet")
@@ -115,6 +139,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("09c-question-text", "questionText", "-route", "question")
         XCTAssertFalse(app.buttons["sendAnswer"].isEnabled, "nothing is written yet")
         show("09d-question-form", "questionForm", "-route", "question")
+    }
+
+    func testQuestionSheetMore() {
         show("09e-question-change", "questionChange", "-route", "question")
         show("09h-question-loosens", "questionChoice", "-route", "question", "-mark", "loosens")
         show("09f-question-unknown", "questionUnknown", "-route", "question")
@@ -133,6 +160,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("02c-chat-step-loading-dark", "chatStreaming", "-steps", "s-6")
         show("02d-chat-step-detail", "chatStreaming", "-steps", "s-5")
         show("02e-chat-thinking", "chatThinking")
+    }
+
+    func testChatEnds() {
         show("02f-chat-step", "chatStep")
         show("02g-chat-finished", "chatFinished")
         show("02h-chat-failed", "chatFailed")
@@ -148,8 +178,11 @@ final class ApexHRNSUITests: XCTestCase {
         show("02o-chat-long", "chatLong")
         show("02p-chat-offline", "pcOffline") {
             self.app.collectionViews.buttons.firstMatch.tap()
-            _ = self.app.buttons["sliders"].waitForExistence(timeout: 5)
+            _ = self.app.buttons["sliders"].waitForExistence(timeout: 10)
         }
+    }
+
+    func testChatLargestText() {
         show("02q-chat-largest-text", "chatFinished", largest: true)
         XCTAssertLessThan(app.buttons["more"].firstMatch.frame.maxY, composer.minY, "opens at the end")
         // Rows this tall are measured late, so opening is repeated.
@@ -158,11 +191,14 @@ final class ApexHRNSUITests: XCTestCase {
             let end = app.buttons["more"].firstMatch.frame
             XCTAssertTrue(end.maxY < composer.minY && end.minY > composer.minY - 200, "opens at the end: \(end)")
         }
+    }
+
+    func testChatScrolledUp() {
         show("02r-chat-scrolled-up", "chatStreaming") {
             self.app.swipeDown()
             self.app.swipeDown()
         }
-        XCTAssertTrue(app.buttons["latest"].waitForExistence(timeout: 3), "scrolled up while a reply runs")
+        XCTAssertTrue(app.buttons["latest"].waitForExistence(timeout: 10), "scrolled up while a reply runs")
         app.buttons["latest"].tap()
         Thread.sleep(forTimeInterval: 1)
         assertAtEnd()
@@ -170,14 +206,17 @@ final class ApexHRNSUITests: XCTestCase {
 
     func testComposer() {
         show("05-composer-running-dark", "chatStreaming", "-draft", "Skip the snapshot tests, they are slow")
-        XCTAssertTrue(app.buttons["queue"].exists && app.buttons["steer"].exists)
+        XCTAssertTrue(app.buttons["queue"].waitForExistence(timeout: 10) && app.buttons["steer"].exists)
         assertAtEnd()
         show("05b-composer-stress-dark", "chatQueued") {
             self.app.descendants(matching: .any)["composer"].firstMatch.tap()
             self.app.typeText("Skip the snapshot tests")
         }
         show("05c-stop-menu-dark", "chatStreaming") { self.app.buttons["stop"].tap() }
-        XCTAssertTrue(app.buttons["Stop after this step"].exists)
+        XCTAssertTrue(app.buttons["Stop after this step"].waitForExistence(timeout: 10))
+    }
+
+    func testComposerMore() {
         show("05d-stop-stopping", "chatStopping")
         show("05e-composer-idle", "chatFinished", "-draft", "Now write the release note")
         XCTAssertTrue(app.buttons["send"].isEnabled)
@@ -195,6 +234,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("07c-permission-waiting", "permissionWaiting", "-route", "settings")
         show("07d-compacting", "compacting", "-route", "settings")
         show("07e-clear-asks", "settings", "-route", "settings") { self.app.buttons["Clear transcript"].tap() }
+    }
+
+    func testChatSheetMore() {
         show("07f-access", "access", "-route", "settings") { self.app.buttons["row-Skills and tools"].tap() }
         show("07g-rename", "settings", "-route", "settings") { self.app.buttons["row-Rename"].tap() }
         show("08-helpers-dark", "helpers", "-route", "helpers") { self.app.buttons["helper-helper-1"].tap() }
@@ -215,6 +257,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("17b-pc-switch-account-dark", "pcPage", "-route", "pc") { self.app.buttons["account-claude"].tap() }
         show("17c-usage-missing", "usageMissing", "-route", "pc")
         show("17d-update-ready", "updateReady", "-route", "pc")
+    }
+
+    func testPCMore() {
         show("17e-updating", "updating", "-route", "pc")
         show("17f-pc-light", "homeQuiet", "-route", "pc", light: true)
         show("17g-defaults", "homeQuiet", "-route", "pc") { self.app.buttons["Defaults for new chats"].tap() }
@@ -231,18 +276,24 @@ final class ApexHRNSUITests: XCTestCase {
         show("10j-link-erase-asks", "unlinkedOnPC") {
             self.app.buttons["Erase chats from this iPhone"].tap()
             // The question goes away by itself, so it is looked for at once.
-            XCTAssertTrue(self.app.buttons["Erase"].waitForExistence(timeout: 3), "erasing asks first")
+            XCTAssertTrue(self.app.buttons["Erase"].waitForExistence(timeout: 10), "erasing asks first")
         }
+    }
+
+    func testLinkAsks() {
         show("10k-link-from-outside", "scanning", "-route", "incoming")
-        XCTAssertTrue(app.buttons["Link"].exists && app.buttons["Cancel"].exists, "a link from outside asks first")
+        XCTAssertTrue(app.buttons["Link"].waitForExistence(timeout: 10) && app.buttons["Cancel"].exists, "a link from outside asks first")
         show("10l-link-replace", "homeQuiet", "-route", "replace")
-        XCTAssertTrue(app.buttons["Replace"].exists)
+        XCTAssertTrue(app.buttons["Replace"].waitForExistence(timeout: 10))
         show("10e-link-camera-off", "scanning", "-route", "camera")
+    }
+
+    func testLinkWaits() {
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")
-        XCTAssertTrue(app.buttons["Cancel"].exists, "waiting can be given up")
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "waiting can be given up")
         show("10g-link-waiting-replacing", "homeQuiet", "-route", "replacing")
-        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5), "replacing a PC can be given up")
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 10), "replacing a PC can be given up")
         show("10h-link-not-apex", "linkNotApex")
         show("10i-link-no-network", "linkNoNetwork")
     }
@@ -255,7 +306,7 @@ final class ApexHRNSUITests: XCTestCase {
     /// A short request can be allowed a moment after it opened.
     private func waitForAllow() {
         let isOn = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: sheet.buttons["allow"].firstMatch)
-        XCTAssertEqual(XCTWaiter().wait(for: [isOn], timeout: 6), .completed, "Allow turns on")
+        XCTAssertEqual(XCTWaiter().wait(for: [isOn], timeout: 20), .completed, "Allow turns on")
     }
     private var composer: CGRect { app.descendants(matching: .any)["composer"].firstMatch.frame }
 

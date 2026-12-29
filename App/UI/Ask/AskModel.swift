@@ -58,7 +58,11 @@ extension Ask {
 
     /// How long the result stands before the bar moves on.
     var stay: Duration {
-        switch self {
+        #if DEBUG
+        // `-keep YES`: a result stays until a UI test took its picture.
+        if UserDefaults.standard.bool(forKey: "keep") { return .seconds(60) }
+        #endif
+        return switch self {
         case .approval(let approval):
             if case .ended(_, by: .phone) = approval.phase { .milliseconds(700) } else { .milliseconds(1_500) }
         case .question: isSettled ? .milliseconds(700) : .milliseconds(1_500)
