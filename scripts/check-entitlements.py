@@ -1,4 +1,5 @@
-"""Fails if a signed bundle lost something its entitlements file asks for. Prints key names only: the log is public.
+"""Fails if a signed bundle lost something its entitlements file asks for. The log is public, so it prints
+key names, and values only for the push environment and the debug flag.
 
   python3 scripts/check-entitlements.py archived|exported BUNDLE ENTITLEMENTS_FILE|-
 """
@@ -20,5 +21,10 @@ for group in want.get("keychain-access-groups", []):
 print(f"{ident} ({stage}): " + (", ".join(sorted(have)) or "no entitlements"))
 if missing:
     sys.exit(f"error: {ident} ({stage}) lost " + ", ".join(missing))
-if stage == "exported" and "aps-environment" in want and have["aps-environment"] != "production":
-    sys.exit(f"error: {ident} is not signed for production push")
+if stage == "exported":
+    values = {key: have.get(key) for key in ("aps-environment", "get-task-allow") if key in have or key in want}
+    print(f"{ident} values: " + ", ".join(f"{key} = {str(value).lower()}" for key, value in values.items()))
+    if "aps-environment" in want and have["aps-environment"] != "production":
+        sys.exit(f"error: {ident} is not signed for production push")
+    if have.get("get-task-allow"):
+        sys.exit(f"error: {ident} is signed for debugging")
