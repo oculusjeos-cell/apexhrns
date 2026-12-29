@@ -5,8 +5,12 @@ import Foundation
 @MainActor
 protocol AppActions: AnyObject {
     // Linking
-    /// The text of a scanned code. Progress is in `store.linking`.
+    /// The text of a scanned code. Progress is in `store.linking`. The same PC links again without asking;
+    /// another one sets `store.replacement` and waits.
     func link(with code: String)
+    /// Leaves the current PC for the one whose code was scanned.
+    func confirmReplace()
+    func cancelReplace()
     func unlink()
 
     // Being on screen
@@ -35,7 +39,7 @@ protocol AppActions: AnyObject {
     // The running turn
     /// `.stop`
     func stop(_ chat: Chat.ID)
-    /// `.stopAfterStep`. Confirmed means the PC will stop; the turn itself ends later.
+    /// `.stopAfterStep`. Confirmed means armed: it stays so until the turn ends, and only `stop` is left.
     func stopAfterStep(_ chat: Chat.ID)
     /// `.retryTurn`
     func retryTurn(_ chat: Chat.ID)
@@ -56,6 +60,8 @@ protocol AppActions: AnyObject {
     // New chats
     /// `.newChat(chat.id)`. The new chat's ID arrives in `store.createdChats`.
     func start(_ chat: NewChat)
+    /// What the next new chat starts from. Starting one sets it too.
+    func setNewChatDefaults(_ defaults: NewChatDefaults)
     /// `.openShortcut(shortcut.kind)`
     func open(_ shortcut: Capabilities.Shortcut)
     /// `.listFolder(path)`. Pass "" for the top. The result is in `store.folders[path]`.
@@ -88,4 +94,5 @@ protocol AppActions: AnyObject {
     func checkUpdate()
     func updatePC()
     func dismiss(_ notice: Notice.ID)
+    func clearDiagnostics()
 }

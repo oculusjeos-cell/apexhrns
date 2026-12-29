@@ -26,6 +26,8 @@ struct LinkState: Equatable, Sendable {
     var apexVersion: String?
     /// When the PC itself was last heard. The relay answering does not count.
     var lastHeard: Date?
+    /// Set with `.notLinked` when the PC removed this phone, so the scanner can say why it is there.
+    var removal: Refusal?
 
     static let notLinked = LinkState(phase: .notLinked)
     var isLive: Bool { phase == .live }
@@ -48,6 +50,13 @@ struct Refusal: Equatable, Sendable {
     var code: Code
     /// The PC's own sentence, shown as it is.
     var text: String
+}
+
+/// A code from another PC was scanned while this phone has one. Nothing happens until the person
+/// chooses: `confirmReplace` or `cancelReplace`.
+struct LinkReplacement: Equatable, Sendable {
+    /// The PC that would be left.
+    var currentPC: String?
 }
 
 enum UpdateSide: Equatable, Sendable {

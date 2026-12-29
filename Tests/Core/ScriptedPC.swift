@@ -1,0 +1,271 @@
+import CryptoKit
+import Foundation
+@testable import ApexHRNS
+
+/// A desktop and its relay, in memory. It pairs and seals like the real one, writes down what it is
+/// asked, and says only what a test tells it to say.
+final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
+    let id: ChannelID
+    let keys = SoftwareKeys()
+    let bridgeID = String(repeating: "ab", count: 32)
+
+    private let lock = NSRecursiveLock()
+    private var sockets: [ScriptedSocket] = []
+    private var channel: SecureChannel?
+    private var nonce = ""
+    private var request: P256.KeyAgreement.PrivateKey?
+    private var knownPhone: (signing: Data, exchange: Data)?
+    private var received: [JSONValue] = []
+    private var refusals: [FrameRefusal] = []
+    private var wire: [String] = []
+
+    /// Set before connecting.
+    var isOnline = true
+    var signInProblem: RelayProblem?
+    var denial: (code: String?, reason: String)?
+    /// Pretend the phone's proof is unknown, once.
+    var rejectsNextProof = false
+    /// Sign the grant with a key that is not in the code.
+    var isImpostor = false
+    let clock: @Sendable () -> Int64
+
+    init(epoch: Int64 = 7, phone: String = "", clock: @escaping @Sendable () -> Int64 = { Date.now.milliseconds }) {
+        id = ChannelID(clientID: phone, epoch: epoch, desktopDeviceID: "desktop-scripted-1")
+        self.clock = clock
+    }
+
+    var fingerprint: String { Pairing.fingerprint(signingKey: keys.signingPublicKey, exchangeKey: keys.exchangePublicKey) }
+
+    var code: String {
+        let seconds = clock() / 1_000 + 300
+        return "apexhrns:link?v=1&r=https%3A%2F%2Frelay.invalid&b=\(bridgeID)&s=\(Data(repeating: 7, count: 32).base64URL)&e=\(seconds)&f=\(fingerprint)"
+    }
+
+    var messages: [JSONValue] { lock.withLock { received } }
+    var types: [String] { messages.compactMap { $0["t"]?.string } }
+    var refused: [FrameRefusal] { lock.withLock { refusals } }
+    /// Every text the phone put on the wire, sealed or not.
+    var frames: [String] { lock.withLock { wire } }
+    var connections: Int { lock.withLock { sockets.count } }
+    func last(_ type: String) -> JSONValue? { messages.last { $0["t"]?.string == type } }
+    func forgetPhone() { lock.withLock { knownPhone = nil } }
+
+    // MARK: Relay
+
+    private var phoneID = ""
+
+    func ticket(relay: URL, bridgeID: String, keys: any DeviceKeys, code: LinkCode?) async throws -> Ticket {
+        try lock.withLock {
+            if let signInProblem { throw signInProblem }
+            phoneID = keys.clientID
+            return Ticket(value: "ticket", channel: channelID, clockOffset: 0, isPCOnline: isOnline)
+        }
+    }
+
+    private var channelID: ChannelID { ChannelID(clientID: phoneID, epoch: id.epoch, desktopDeviceID: id.desktopDeviceID) }
+
+    func open(_ ticket: Ticket, at relay: URL) async throws -> any Socket {
+        lock.withLock {
+            let socket = ScriptedSocket { [weak self] in self?.hear($0) }
+            sockets.append(socket)
+            if isOnline { askForProof() }
+            return socket
+        }
+    }
+
+    // MARK: Talking
+
+    /// Asks the phone to prove itself, as the PC does whenever its own socket is new.
+    func askForProof() {
+        lock.withLock {
+            nonce = Data.random(16).base64URL
+            plain(["v": 1, "t": "pair.nonce", "clientId": .string(phoneID), "nonce": .string(nonce)])
+        }
+    }
+
+    func plain(_ message: JSONValue) { lock.withLock { sockets.last?.deliver(message.text) } }
+
+    func say(_ message: JSONValue) {
+        lock.withLock {
+            guard let frame = try? channel?.seal(message.data, operationID: nil, now: clock()) else { return }
+            sockets.last?.deliver(frame.json.text)
+        }
+    }
+
+    func sealed(_ message: JSONValue) -> SealedFrame? {
+        lock.withLock { try? channel?.seal(message.data, operationID: nil, now: clock()) }
+    }
+
+    func drop(code: Int = 1006, reason: String = "") { lock.withLock { sockets.last?.end(SocketClosed(code: code, reason: reason)) } }
+
+    private func hear(_ text: String) {
+        lock.withLock {
+            wire.append(text)
+            guard let json = try? JSONValue(parsing: text) else { return }
+            switch json["t"]?.string {
+            case "ping": plain(["t": "pong"])
+            case "pair.request": answer(request: json)
+            case "pair.prove": answer(proof: json)
+            default: open(json)
+            }
+        }
+    }
+
+    private func bytes(_ json: JSONValue, _ key: String) -> Data { json[key]?.string.flatMap { Data(base64URL: $0) } ?? Data() }
+
+    private func answer(request json: JSONValue) {
+        if let denial { return deny(denial.code, denial.reason) }
+        let requestKey = bytes(json, "clientPublicKey"), signing = bytes(json, "deviceSigningPublicKey"), exchange = bytes(json, "deviceExchangePublicKey")
+        let signed = Pairing.requestBytes(nonce: nonce, clientID: phoneID, requestKey: requestKey, signingKey: signing, exchangeKey: exchange)
+        guard isSigned(signed, by: signing, signature: bytes(json, "proof")) else { return deny("bad-proof", "bad proof") }
+
+        let requestID = UUID().uuidString.lowercased()
+        let own = P256.KeyAgreement.PrivateKey()
+        let head: [String: JSONValue] = ["v": 1, "clientId": .string(phoneID), "nonce": .string(nonce), "requestId": .string(requestID)]
+        plain(.object(head.merging(["t": "pair.challenge", "desktopPublicKey": .string(own.publicKey.x963Representation.base64URL)]) { $1 }))
+
+        let signer = isImpostor ? SoftwareKeys() : keys
+        let identity = Pairing.grantIdentityBytes(
+            requestID: requestID, nonce: nonce, requestKey: requestKey, desktopKey: own.publicKey.x963Representation,
+            desktopExchangeKey: signer.exchangePublicKey, id: channelID
+        )
+        guard let phoneKey = try? P256.KeyAgreement.PublicKey(x963Representation: requestKey),
+              let shared = try? own.sharedSecretFromKeyAgreement(with: phoneKey).withUnsafeBytes({ Data($0) }),
+              let proof = try? signer.sign(identity) else { return }
+        let grant: JSONValue = [
+            "epoch": .int(id.epoch), "desktopDeviceId": .string(id.desktopDeviceID), "phoneDeviceId": .string(phoneID),
+            "desktopExchangePublicKey": .string(signer.exchangePublicKey.base64URL),
+            "desktopSigningPublicKey": .string(signer.signingPublicKey.base64URL), "identityProof": .string(proof.base64URL),
+        ]
+        let iv = Data.random(12)
+        guard let sealed = try? Pairing.sealGrant(grant.data, iv: iv, key: Pairing.grantKey(shared: shared, requestID: requestID), requestID: requestID)
+        else { return }
+        knownPhone = (signing, exchange)
+        plain(.object(head.merging(["t": "pair.grant", "iv": .string(iv.base64URL), "ciphertext": .string(sealed.base64URL)]) { $1 }))
+    }
+
+    private func answer(proof json: JSONValue) {
+        if let denial { return deny(denial.code, denial.reason) }
+        guard !rejectsNextProof, let knownPhone,
+              isSigned(Pairing.proofBytes(nonce: nonce, id: channelID), by: knownPhone.signing, signature: bytes(json, "proof")),
+              let shared = try? keys.sharedSecret(with: knownPhone.exchange)
+        else {
+            rejectsNextProof = false
+            return deny(nil, "device proof was rejected")
+        }
+        channel = SecureChannel(
+            id: channelID, keys: ChannelKeys(shared: shared, id: channelID), side: .pc,
+            lastSent: channel?.lastSent ?? 0, lastAccepted: channel?.lastAccepted ?? 0
+        )
+        plain(["v": 1, "t": "pair.ready", "clientId": .string(phoneID), "nonce": .string(nonce)])
+    }
+
+    private func deny(_ code: String?, _ reason: String) {
+        var frame: [String: JSONValue] = ["v": 1, "t": "pair.denied", "clientId": .string(phoneID), "nonce": .string(nonce), "reason": .string(reason)]
+        if let code { frame["code"] = .string(code) }
+        plain(.object(frame))
+    }
+
+    private func open(_ json: JSONValue) {
+        guard let frame = SealedFrame(json) else {
+            refusals.append(.badShape)
+            return
+        }
+        do throws(FrameRefusal) {
+            guard let message = try channel?.open(frame, now: clock()) else { return }
+            received.append(message)
+        } catch {
+            refusals.append(error)
+        }
+    }
+}
+
+final class ScriptedSocket: Socket, @unchecked Sendable {
+    private let hear: @Sendable (String) -> Void
+    private let stream: AsyncThrowingStream<String, any Error>
+    private let input: AsyncThrowingStream<String, any Error>.Continuation
+
+    init(hear: @escaping @Sendable (String) -> Void) {
+        self.hear = hear
+        (stream, input) = AsyncThrowingStream.makeStream(of: String.self)
+    }
+
+    func send(_ text: String) { hear(text) }
+
+    func receive() async throws -> String {
+        for try await text in stream { return text }
+        throw SocketClosed(code: 1000, reason: "")
+    }
+
+    func close() { input.finish() }
+    func deliver(_ text: String) { input.yield(text) }
+    func end(_ error: SocketClosed) { input.finish(throwing: error) }
+}
+
+final class MemoryVault: LinkVault, @unchecked Sendable {
+    private let lock = NSLock()
+    private var link: SavedLink?
+
+    init(_ link: SavedLink? = nil) { self.link = link }
+    func load() -> SavedLink? { lock.withLock { link } }
+    func save(_ link: SavedLink?) { lock.withLock { self.link = link } }
+}
+
+/// A connection for engine tests: no socket, no sealing. It keeps what was sent, in order.
+@MainActor
+final class ScriptedLink: PCLink {
+    var onEvent: ((LinkEvent) -> Void)?
+    var isLinked = true
+    var fingerprint: String? = "this-pc"
+    private(set) var sent: [JSONValue] = []
+    private(set) var connects = 0
+    private(set) var disconnects = 0
+    private(set) var reconnects = 0
+    private(set) var codes: [LinkCode] = []
+    private(set) var pcName: String?
+
+    func connect() { connects += 1 }
+    func disconnect() { disconnects += 1 }
+    func reconnect() { reconnects += 1 }
+    func send(_ message: JSONValue) { sent.append(message) }
+    func link(with code: LinkCode) { codes.append(code) }
+    func unlink() {
+        isLinked = false
+        fingerprint = nil
+    }
+    func rename(pc: String) { pcName = pc }
+
+    var types: [String] { sent.compactMap { $0["t"]?.string } }
+    func last(_ type: String) -> JSONValue? { sent.last { $0["t"]?.string == type } }
+    func all(_ type: String) -> [JSONValue] { sent.filter { $0["t"]?.string == type } }
+    func forget() { sent = [] }
+
+    func say(_ message: JSONValue) { onEvent?(.message(Decoded(message))) }
+}
+
+/// Answers relay calls from a list, and keeps them.
+final class ScriptedRelay: RelayCalls, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [(RelayCall, JSONValue)] = []
+    private let answer: @Sendable (RelayCall, JSONValue) throws -> JSONValue
+
+    init(_ answer: @escaping @Sendable (RelayCall, JSONValue) throws -> JSONValue) { self.answer = answer }
+
+    var calls: [(RelayCall, JSONValue)] { lock.withLock { asked } }
+
+    func call(_ call: RelayCall, _ body: JSONValue, at relay: URL) async throws -> JSONValue {
+        lock.withLock { asked.append((call, body)) }
+        return try answer(call, body)
+    }
+}
+
+/// Waits for something another task does. Fails the test's expectation when it never happens.
+@MainActor
+func eventually(_ limit: TimeInterval = 10, _ condition: () -> Bool) async -> Bool {
+    let end = Date.now.addingTimeInterval(limit)
+    while !condition() {
+        guard Date.now < end else { return false }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return true
+}

@@ -157,6 +157,8 @@ struct ToolStep: Identifiable, Equatable, Codable, Sendable {
     var anchor: Int?
     /// The step of the helper that ran this one.
     var parentID: String?
+    /// When this phone first saw it run. The PC sends no time for a step.
+    var startedAt: Date?
     /// The full input and output, once asked for.
     var detail: ToolDetail?
 

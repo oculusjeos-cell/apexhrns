@@ -10,6 +10,8 @@ final class AppStore {
 
     var link: LinkState = .notLinked
     var linking: LinkingState = .scanning
+    /// Set while a code from another PC waits for the person's choice.
+    var replacement: LinkReplacement?
     var chats: [Chat] = []
     var approvals: [Approval] = []
     /// Waiting requests the PC had no room to send, or that this version could not read. Answer them on the PC.
@@ -47,6 +49,35 @@ final class AppStore {
     private var transcripts: [Chat.ID: Transcript] = [:]
 
     init() {}
+
+    /// Back to an app that has never met a PC.
+    func forgetPC() {
+        link = .notLinked
+        replacement = nil
+        chats = []
+        approvals = []
+        moreApprovals = 0
+        questions = []
+        capabilities = Capabilities()
+        usage = nil
+        providers = nil
+        update = nil
+        permissions = [:]
+        access = [:]
+        folders = [:]
+        notices = []
+        actions = [:]
+        createdChats = [:]
+        queues = [:]
+        drafts = [:]
+        spots = [:]
+        newChatDefaults = NewChatDefaults()
+        openChat = nil
+        seen = [:]
+        seenBaseline = nil
+        markedUnread = []
+        transcripts = [:]
+    }
 
     // MARK: Reading
 

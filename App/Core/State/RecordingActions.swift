@@ -10,6 +10,8 @@ final class RecordingActions: AppActions {
     private func note(_ parts: String...) { calls.append(parts.joined(separator: " ")) }
 
     func link(with code: String) { note("link") }
+    func confirmReplace() { note("confirmReplace") }
+    func cancelReplace() { note("cancelReplace") }
     func unlink() { note("unlink") }
     func didBecomeActive() { note("active") }
     func didEnterBackground() { note("background") }
@@ -66,4 +68,6 @@ final class RecordingActions: AppActions {
     func checkUpdate() { note("checkUpdate") }
     func updatePC() { note("updatePC") }
     func dismiss(_ notice: Notice.ID) { note("dismiss", "\(notice)") }
+    func setNewChatDefaults(_ defaults: NewChatDefaults) { note("setNewChatDefaults") }
+    func clearDiagnostics() { note("clearDiagnostics") }
 }
