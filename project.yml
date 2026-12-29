@@ -41,6 +41,7 @@ targets:
       - path: App/Core/Push/PushSeal.swift
       - path: App/Core/Wire/Bytes.swift
       - path: App/Core/Wire/JSONValue.swift
+      - path: App/Core/Wire/PlainText.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.apexhrns.app.notify

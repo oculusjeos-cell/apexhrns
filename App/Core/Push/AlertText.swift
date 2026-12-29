@@ -54,18 +54,14 @@ struct AlertText: Equatable, Sendable {
     }
 
     private init(title: String, subtitle: String = "", body: String, category: Category? = nil, info: [String: JSONValue]) {
-        self.title = title
+        self.title = title.markingHidden
         self.subtitle = subtitle
-        self.body = body
+        self.body = body.markingHidden
         self.category = category
         self.info = info
     }
 
     // MARK: A request
-
-    /// More than this may not fit on the lock screen even when the alert is held open.
-    private static let maxShown = 500
-    private static let maxLines = 10
 
     private init(approval id: String, _ content: JSONValue, time: (Date) -> String) {
         let title = Self.text(content["title"]) ?? Self.text(content["toolName"]) ?? "Apex needs you"
@@ -82,37 +78,28 @@ struct AlertText: Equatable, Sendable {
 
         // Whole means all of it arrived and all of it can be read here. One missing word and there is no Allow.
         let hasArrived = content["complete"]?.bool == true && content["shownInFull"]?.bool == true && content["fields"]?.array != nil && named.count == fields.count
-        let lines = shown.split(separator: "\n", omittingEmptySubsequences: false).count
-        let fits = !shown.isEmpty && shown.count <= Self.maxShown && lines <= Self.maxLines && title.count <= 80
+        let isReadable = !shown.isEmpty && shown.isPlainlyReadable() && title.isPlainlyReadable(upTo: 80, lines: 1)
         // A line break in one of several parts could pass for the next part.
-        let isClear = Self.isPlain(shown) && Self.isPlain(title) && (named.count <= 1 || lines == named.count)
-        let isWhole = hasArrived && fits && isClear
+        let isClear = named.count <= 1 || !named.contains { ($0.name + $0.value).contains("\n") }
+        // iOS treats percent signs in notifications in its own way, so what shows may not be what runs.
+        let hasPercent = title.contains("%") || shown.contains("%")
+        let isWhole = hasArrived && isReadable && isClear && !hasPercent
         let digest = content["digest"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let isPlainAsk = isLow && content["desktopOnly"]?.bool == false && (content["app"] ?? .null) == .null
         let canAllow = isWhole && isPlainAsk && digest != nil && (deadline != nil || !Self.allowNeedsDeadline)
 
         self.init(
             title: title,
-            subtitle: [Self.text(content["sessionTitle"], 80), isLow ? "low risk" : "high risk", deadline.map { "until " + time(Date(milliseconds: $0)) }]
+            subtitle: [Self.text(content["sessionTitle"], 80)?.markingHidden, isLow ? "low risk" : "high risk", deadline.map { "until " + time(Date(milliseconds: $0)) }]
                 .compactMap { $0 }.joined(separator: " \u{b7} "),
-            body: String(shown.prefix(1_000)),
+            body: Self.cut(shown, 1_000),
             category: canAllow ? .full : .limited,
             info: Self.info([
-                "approvalId": .string(id), "digest": digest.map { JSONValue.string($0) }, "chatId": content["sessionId"], "title": .string(title),
+                "approvalId": .string(id), "digest": digest.map { JSONValue.string($0) }, "chatId": content["sessionId"],
+                "title": .string(title.markingHidden),
                 "deadline": deadline.map { JSONValue.double(Double($0) / 1_000) }, "shownInFull": .bool(isWhole),
             ])
         )
-    }
-
-    /// Nothing that hides, turns or fakes a part of the text.
-    private static func isPlain(_ text: String) -> Bool {
-        text.unicodeScalars.allSatisfy { scalar in
-            if scalar == "\n" || scalar == "\t" { return true }
-            return switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned: false
-            default: true
-            }
-        }
     }
 
     // MARK: The others
@@ -120,10 +107,11 @@ struct AlertText: Equatable, Sendable {
     private init(question id: String, _ content: JSONValue) {
         let title = Self.text(content["title"]) ?? "Apex has a question"
         self.init(
-            title: title, subtitle: Self.text(content["sessionTitle"], 80) ?? "", body: Self.text(content["message"], 1_000) ?? "Open it to answer.",
+            title: title, subtitle: Self.text(content["sessionTitle"], 80)?.markingHidden ?? "", body: Self.text(content["message"], 1_000) ?? "Open it to answer.",
             category: .question,
             info: Self.info([
-                "questionId": .string(id), "chatId": content["sessionId"], "title": .string(title),
+                "questionId": .string(id), "chatId": content["sessionId"], "title": .string(title.markingHidden),
+                "shownInFull": .bool(content["shownInFull"]?.bool == true),
                 "deadline": content["deadline"].plausibleTime.map { JSONValue.double(Double($0) / 1_000) },
             ])
         )
@@ -146,8 +134,11 @@ struct AlertText: Equatable, Sendable {
     }
 
     private static func text(_ value: JSONValue?, _ limit: Int = 200) -> String? {
-        value?.string.map { String($0.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        value?.string.map { cut($0, limit).trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
+
+    /// Counts code points: a pile of accents is one character of any length.
+    private static func cut(_ text: String, _ limit: Int) -> String { String(String.UnicodeScalarView(text.unicodeScalars.prefix(limit))) }
 
     private static func info(_ values: [String: JSONValue?]) -> [String: JSONValue] { values.compactMapValues { $0 == .null ? nil : $0 } }
 }

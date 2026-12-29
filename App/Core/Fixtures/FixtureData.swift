@@ -387,10 +387,10 @@ struct FixtureData {
 
     var permission: Permission {
         Permission(mode: "default", epoch: 0, modes: [
-            Permission.Mode(id: "default", label: "Ask when needed", detail: "Asks before anything risky", confirmsOnPC: false),
-            Permission.Mode(id: "plan", label: "Plan only", detail: "Reads and plans, changes nothing", confirmsOnPC: false),
-            Permission.Mode(id: "acceptEdits", label: "Accept file edits", detail: "Edits files without asking", confirmsOnPC: false),
-            Permission.Mode(id: "bypassPermissions", label: "Full access", detail: "Never asks", confirmsOnPC: true),
+            Permission.Mode(id: "default", label: "Ask when needed", detail: "Asks before anything risky", confirmsOnPC: false, rank: 1),
+            Permission.Mode(id: "plan", label: "Plan only", detail: "Reads and plans, changes nothing", confirmsOnPC: false, rank: 0),
+            Permission.Mode(id: "acceptEdits", label: "Accept file edits", detail: "Edits files without asking", confirmsOnPC: false, rank: 2),
+            Permission.Mode(id: "bypassPermissions", label: "Full access", detail: "Never asks", confirmsOnPC: true, rank: 4),
         ])
     }
 

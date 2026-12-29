@@ -9,7 +9,8 @@ struct DirectLine: Sendable {
         /// It never left the phone, so nothing happened at the PC.
         case notDelivered
         /// It left, and the PC's own reply did not come back. Whatever the relay says, it may have arrived.
-        case notConfirmed
+        /// `clockHint` when the relay blamed the phone's clock: worth a look, and no proof of anything.
+        case notConfirmed(clockHint: Bool)
         case notLinked
     }
 
@@ -28,7 +29,7 @@ struct DirectLine: Sendable {
         // Only the phone's own clock is signed. The relay's would let it date an answer ahead and hand it in later.
         guard let request = try? OneShotRequest(payload, bridgeID: saved.bridgeID, keys: keys, desktopExchangeKey: channel.desktopExchangeKey, now: now().milliseconds)
         else { return .notDelivered }
-        var hasLeft = false
+        var hasLeft = false, clockHint = false
         for attempt in 0..<tries {
             if attempt > 0 { try? await Task.sleep(for: pause) }
             // The same message again acts once on the PC, and brings the reply that got lost.
@@ -42,9 +43,10 @@ struct DirectLine: Sendable {
             if let reply = answer["reply"], let opened = request.open(reply: reply, keys: keys, desktopExchangeKey: channel.desktopExchangeKey) {
                 return .reply(opened)
             }
+            if answer["code"]?.string == "clock" { clockHint = true }
             guard ["no-answer", "message-reused"].contains(answer["code"]?.string ?? "no-answer") else { break }
         }
-        return hasLeft ? .notConfirmed : .notDelivered
+        return hasLeft ? .notConfirmed(clockHint: clockHint) : .notDelivered
     }
 }
 
@@ -55,13 +57,14 @@ struct QuickAnswer: Sendable {
         /// Answered elsewhere, stopped or timed out.
         case gone(Approval.Outcome?)
         case changed
-        /// The PC wants this one answered at the PC, or could not take it from here. `clock` when the PC
-        /// itself says that the phone's clock is off.
-        case refused(code: String?, text: String?)
+        /// The PC wants this one answered at the PC, or could not take it from here. With `clock` the PC
+        /// itself says that this phone's clock is off, and what its own shows.
+        case refused(code: String?, text: String?, pcTime: Date? = nil)
         /// It never left the phone. Nothing was allowed or denied.
         case notDelivered
         /// It was sent and nobody knows what became of it. The request may still wait.
-        case notConfirmed
+        /// `clockHint` may add "Check this iPhone's clock". It says nothing about what happened.
+        case notConfirmed(clockHint: Bool = false)
         case notLinked
     }
 
@@ -80,7 +83,7 @@ struct QuickAnswer: Sendable {
         return switch await line.send(.object(payload)) {
         case .reply(let reply): Self.read(reply)
         case .notDelivered: .notDelivered
-        case .notConfirmed: .notConfirmed
+        case .notConfirmed(let clockHint): .notConfirmed(clockHint: clockHint)
         case .notLinked: .notLinked
         }
     }
@@ -98,7 +101,9 @@ struct QuickAnswer: Sendable {
         switch reply["code"]?.string {
         case "gone": return .gone(outcome)
         case "changed": return .changed
-        case let code: return .refused(code: code, text: reply["error"]?.string)
+        case let code:
+            let pcTime = code == "clock" ? reply["now"].plausibleTime.map { Date(milliseconds: $0) } : nil
+            return .refused(code: code, text: reply["error"]?.string, pcTime: pcTime)
         }
     }
 }

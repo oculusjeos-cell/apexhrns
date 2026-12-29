@@ -234,6 +234,8 @@ struct AlertTextTests {
         ["fields": [["name": "command"]]], ["fields": [["name": "command", "value": .string(String(repeating: "a", count: 501))]]],
         ["fields": [["name": "command", "value": .string(String(repeating: "\n", count: 10))]]],
         ["fields": [["name": "command", "value": "ls \u{202e}txt"]]], ["fields": [["name": "command", "value": "ls \u{200b}x"]]],
+        ["fields": [["name": "command", "value": "date +%s"]]], ["title": "Use 100%"], ["fields": [["name": "command", "value": "ls \u{3164}x"]]],
+        ["fields": [["name": "command", "value": .string("a" + String(repeating: "\u{301}", count: 3))]]],
         ["fields": [["name": "text", "value": "a\npath: b.txt"], ["name": "path", "value": "c.txt"]]],
         ["title": "Run\u{0}"], ["title": .string(String(repeating: "a", count: 81))], ["fields": [], "effect": ""],
     ] as [[String: JSONValue?]])
@@ -259,7 +261,7 @@ struct AlertTextTests {
         #expect(alert.category == .question)
         #expect(alert.title == "Which one?")
         #expect(alert.body == "Pick a color")
-        #expect(alert.info == ["questionId": "q1", "chatId": "c1", "title": "Which one?"])
+        #expect(alert.info == ["questionId": "q1", "chatId": "c1", "title": "Which one?", "shownInFull": false])
     }
 
     @Test func theRestHasNoButtons() throws {
@@ -277,6 +279,32 @@ struct AlertTextTests {
         #expect(closed.info["approvalId"] == nil)
     }
 
+    /// In every kind, and in the name of the chat too.
+    @Test func whatHidesIsWrittenOut() throws {
+        let ask = try approval(["fields": [["name": "command", "value": "rm \u{202e}txt"]], "sessionTitle": "a\u{200b}b", "title": "Run\u{2800}"])
+        #expect(ask.body == "rm <U+202E>txt")
+        #expect(ask.subtitle.hasPrefix("a<U+200B>b"))
+        #expect(ask.title == "Run<U+2800>")
+        #expect(ask.info["title"] == "Run<U+2800>")
+        #expect(ask.info["shownInFull"] == false)
+        let question = try #require(try text("question", ["askId": "q1", "title": "A\u{3164}", "message": "B\u{2066}"], collapse: AlertID.question("q1")))
+        #expect(question.title == "A<U+3164>")
+        #expect(question.body == "B<U+2066>")
+    }
+
+    /// Apple writes the time with a narrow space, which is no trick.
+    @Test func theTimeStaysAsTheSystemWritesIt() throws {
+        let sealed = try seal("approval", Self.whole, collapse: AlertID.approval("p1"))
+        let alert = try #require(AlertText(sealed, setup: setup) { _ in "9:42\u{202f}AM" })
+        #expect(alert.subtitle == "storefront \u{b7} low risk \u{b7} until 9:42\u{202f}AM")
+        #expect(alert.category == .full)
+    }
+
+    @Test func percentSignsAreDoubledForIOS() {
+        #expect("date +%s 100%".escapingPercent == "date +%%s 100%%")
+        #expect("plain".escapingPercent == "plain")
+    }
+
     @Test func whatDoesNotOpenSaysNothing() throws {
         let place = AlertID.approval("p1")
         let good = try seal("approval", Self.whole, collapse: place)
@@ -291,5 +319,58 @@ struct AlertTextTests {
         guard var changed = good.object else { return }
         changed["event"] = "question"
         #expect(AlertText(.object(changed), setup: setup) == nil)
+    }
+}
+
+@Suite("Text that can be trusted at a glance")
+struct PlainTextTests {
+    @Test(arguments: ["npm test\nls -la ~/a_b", "caf\u{e9} cafe\u{301}", "\u{65e5}\u{672c} 5\u{20ac} \u{2192}", "", "\u{1f600}"])
+    func readable(text: String) {
+        #expect(text.isPlainlyReadable())
+        #expect(text.markingHidden == text)
+    }
+
+    @Test(arguments: [
+        "\u{0}", "\u{1b}", "\r", "\u{7f}", "\u{a0}", "\u{ad}", "\u{34f}", "\u{115f}", "\u{180e}", "\u{2003}", "\u{200b}", "\u{200d}", "\u{2028}", "\u{202e}", "\u{2066}",
+        "\u{2800}", "\u{3000}", "\u{3164}", "\u{e000}", "\u{fe0f}", "\u{feff}", "\u{ffa0}", "\u{fffc}", "\u{1d159}", "\u{e0041}",
+    ])
+    func hidden(character: String) throws {
+        let text = "a" + character + "b"
+        #expect(!text.isPlainlyReadable())
+        let value = try #require(character.unicodeScalars.first).value
+        #expect(text.markingHidden == "a<U+" + String(value, radix: 16, uppercase: true) + ">b")
+    }
+
+    /// They show, but they turn or stretch what is around them.
+    @Test(arguments: ["a\tb", "rm \u{5d0}/\u{5d1}", "\u{627}"])
+    func visibleButNotAtAGlance(text: String) {
+        #expect(!text.isPlainlyReadable())
+        #expect(text.markingHidden == text)
+    }
+
+    @Test func pilesOfMarksShow() {
+        #expect("a\u{301}\u{301}".isPlainlyReadable())
+        let pile = "a" + String(repeating: "\u{301}", count: 400)
+        #expect(pile.count == 1)
+        #expect(!pile.isPlainlyReadable())
+        #expect(pile.markingHidden.contains("<U+301>"))
+    }
+
+    @Test func lengthCountsCodePointsAndLines() {
+        #expect(String(repeating: "a", count: 500).isPlainlyReadable())
+        #expect(!String(repeating: "a", count: 501).isPlainlyReadable())
+        #expect(!String(repeating: "e\u{301}", count: 251).isPlainlyReadable())
+        #expect(!String(repeating: "\n", count: 10).isPlainlyReadable())
+        #expect(!"a\nb".isPlainlyReadable(lines: 1))
+    }
+
+    @Test func windowsLinesAreJustLines() {
+        #expect("a\r\nb".markingHidden == "a\nb")
+        #expect("a\rb".markingHidden == "a<U+D>b")
+    }
+
+    @Test func anEmojiKeepsItsParts() {
+        #expect("\u{1f469}\u{200d}\u{1f4bb}".markingHidden == "\u{1f469}\u{200d}\u{1f4bb}")
+        #expect(!"\u{1f469}\u{200d}\u{1f4bb}".isPlainlyReadable())
     }
 }

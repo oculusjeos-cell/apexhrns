@@ -13,7 +13,7 @@ final class NotificationService: UNNotificationServiceExtension {
         if let text {
             content.title = text.title
             content.subtitle = text.subtitle
-            content.body = text.body
+            content.body = text.body.escapingPercent
             if let chat = text.info["chatId"]?.string { content.threadIdentifier = chat }
         }
         deliver(content)
