@@ -217,8 +217,7 @@ final class Engine {
             pending[index].deadline = now().addingTimeInterval(pending[index].patience)
             pending[index].messages.forEach(link.send)
         }
-        // Off screen the app has no connection, so this is always true. The PC notices the end by itself.
-        link.send(message("app.state", id: newID(), ["active": true]))
+        link.send(message("app.state", id: newID(), ["active": .bool(link.isInFront)]))
         push?.register()
     }
 

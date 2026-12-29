@@ -34,7 +34,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: session.remote.actions.didBecomeActive()
-            case .background: session.remote.actions.didEnterBackground()
+            case .background: leave()
             default: break
             }
         }
@@ -49,6 +49,17 @@ struct RootView: View {
                 guard !Task.isCancelled else { return }
                 withMotion(Motion.settle) { showsLink = false }
             }
+        }
+    }
+
+    /// The PC is told that nobody looks any more, and that has to get out before iOS stops the app.
+    private func leave() {
+        let app = UIApplication.shared
+        let time = app.beginBackgroundTask()
+        session.remote.actions.didEnterBackground()
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            app.endBackgroundTask(time)
         }
     }
 

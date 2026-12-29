@@ -50,6 +50,7 @@ extension Engine: AppActions {
     // MARK: Being on screen
 
     func didBecomeActive() {
+        link.isInFront = true
         guard isLinkReadable(), link.isLinked || link.isLinking else { return }
         if store.link.phase == .live { store.link.phase = .connecting }
         link.connect()
@@ -58,7 +59,8 @@ extension Engine: AppActions {
     /// iOS stops the app soon after this. The PC then sends notifications instead.
     func didEnterBackground() {
         save()
-        link.disconnect()
+        link.isInFront = false
+        link.disconnect(saying: message("app.state", id: newID(), ["active": false]))
         receive(.lost)
     }
 

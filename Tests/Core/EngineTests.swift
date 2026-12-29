@@ -400,6 +400,23 @@ struct EngineConnectionTests {
         #expect(store.linking == .scanning)
     }
 
+    @Test func thePCIsToldWhetherSomebodyLooks() {
+        let rig = Rig.live()
+        rig.engine.didBecomeActive()
+        #expect(rig.link.isInFront)
+        rig.link.onEvent?(.ready)
+        #expect(rig.link.last("app.state")?["active"]?.bool == true)
+
+        rig.engine.didEnterBackground()
+        #expect(!rig.link.isInFront)
+        #expect(rig.link.lastWords.map { $0["t"]?.string } == ["app.state"])
+        #expect(rig.link.lastWords.last?["active"]?.bool == false)
+        // A proof that comes while nobody looks.
+        rig.link.forget()
+        rig.link.onEvent?(.ready)
+        #expect(rig.link.last("app.state")?["active"]?.bool == false)
+    }
+
     @Test func givingUpALinkErasesNothing() {
         let first = Rig.live()
         first.engine.didEnterBackground()

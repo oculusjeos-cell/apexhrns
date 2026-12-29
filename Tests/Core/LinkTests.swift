@@ -442,7 +442,7 @@ struct LinkTests {
             pc.denial = nil
         }
         if path == .backOnScreen { link.disconnect() }
-        let before = (pc.greetings, ears.readies, ears.messages.count)
+        let before = (pc.greetings.count, ears.readies, ears.messages.count)
         pc.greets = false
 
         switch path {
@@ -451,14 +451,67 @@ struct LinkTests {
         case .drop: pc.drop()
         case .newProof: pc.askForProof()
         }
-        #expect(await eventually(2) { pc.greetings == before.0 + 1 })
+        #expect(await eventually(2) { pc.greetings.count == before.0 + 1 })
         #expect(pc.refused.isEmpty)
+        // Sealed after `pair.ready`, with the keys that both new values make and no others.
+        let sent = pc.frames.suffix(2)
+        #expect(sent.first?.contains(#""pair.prove""#) == true)
+        #expect(pc.opens(try #require(sent.last)))
+        #expect(!pc.opens(try #require(sent.last), pcSalt: ChannelSalts.make()))
         #expect(pc.messages.isEmpty, "everything else waits for the PC's first sealed frame")
         // Said, but not connected yet.
         #expect(ears.readies == before.1)
         #expect(ears.messages.count == before.2)
         pc.say(["t": "ready", "app": "apex", "version": "4.2.0"])
         #expect(await eventually { ears.readies == before.1 + 1 })
+        link.disconnect()
+    }
+
+    /// The PC holds notifications back for a phone that says it is in front.
+    @Test func everyProofSaysWhetherTheAppIsInFront() async throws {
+        let (link, ears) = try await linked()
+        #expect(pc.greetings == [false])
+        link.isInFront = true
+        pc.askForProof()
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.greetings == [false, true])
+        link.isInFront = false
+        pc.askForProof()
+        #expect(await eventually { ears.readies == 3 })
+        #expect(pc.greetings == [false, true, false])
+        link.isInFront = true
+        pc.drop()
+        #expect(await eventually { ears.readies == 4 })
+        #expect(pc.greetings == [false, true, false, true])
+        link.disconnect()
+    }
+
+    /// Also when the PC took the proof and has not said anything yet.
+    @Test(arguments: [true, false])
+    func leavingIsSaidBeforeTheConnectionCloses(greets: Bool) async throws {
+        pc.greets = greets
+        let link = phone()
+        let ears = Ears(link)
+        link.isInFront = true
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { pc.greetings == [true] && ears.readies == (greets ? 1 : 0) })
+        let events = ears.events.count
+        link.isInFront = false
+        link.disconnect(saying: ["t": "app.state", "id": "bye", "active": false])
+        #expect(await eventually { pc.greetings == [true, false] })
+        // The connection is over: nothing comes in and nothing goes out.
+        let frames = pc.frames.count
+        pc.askForProof()
+        link.send(["t": "late", "id": "1"])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(pc.frames.count == frames)
+        #expect(ears.events.count == events)
+        // And it comes back as usual.
+        pc.greets = true
+        link.isInFront = true
+        link.connect()
+        #expect(await eventually { ears.readies == (greets ? 2 : 1) })
+        #expect(pc.greetings == [true, false, true])
         link.disconnect()
     }
 

@@ -73,12 +73,13 @@ struct Handshake {
     }
 
     /// The sealed text, or nil while the PC has not accepted this phone's proof.
-    mutating func seal(_ message: JSONValue, now: Int64) -> String? {
-        guard isReady else { return nil }
+    /// `isPresence`: only says whether the app is in front, which may go out before the PC's first sealed frame.
+    mutating func seal(_ message: JSONValue, now: Int64, isPresence: Bool = false) -> String? {
+        guard isReady || isPresence else { return nil }
         return try? channel?.seal(message.data, operationID: message["id"]?.string, now: now).json.text
     }
 
-    mutating func receive(_ text: String, now: Int64) -> [Effect] {
+    mutating func receive(_ text: String, now: Int64, isInFront: Bool) -> [Effect] {
         guard let frame = try? JSONValue(parsing: text), frame.object != nil else { return [.refused(.badShape)] }
         if frame["ciphertext"] != nil, frame["t"] == nil { return open(frame, now: now) }
         guard let type = frame["t"]?.string else { return [.ignored("untyped")] }
@@ -106,7 +107,7 @@ struct Handshake {
             switch type {
             case "pair.challenge": return challenge(frame)
             case "pair.grant": return grant(frame)
-            case "pair.ready": return ready(frame, now: now)
+            case "pair.ready": return ready(frame, now: now, isInFront: isInFront)
             default: return denied(frame)
             }
         default: return [.ignored("plain.\(type.prefix(40))")]
@@ -208,14 +209,13 @@ struct Handshake {
     ///
     /// The PC drops a new phone that stays silent, so one goes back at once. It says nothing the relay may not know:
     /// `pair.ready` came in clear, and what matters waits for the PC's first sealed frame.
-    private mutating func ready(_ frame: JSONValue, now: Int64) -> [Effect] {
+    private mutating func ready(_ frame: JSONValue, now: Int64, isInFront: Bool) -> [Effect] {
         guard channel == nil, let salt, let stored, let pcSalt = frame["salt"]?.string, ChannelSalts.isValid(pcSalt),
               let shared = try? keys.sharedSecret(with: stored.desktopExchangeKey) else { return [.ignored("pair.ready")] }
         channel = SecureChannel(id: id, keys: ChannelKeys(shared: shared, id: id, salts: ChannelSalts(phone: salt, pc: pcSalt)))
         self.salt = nil
-        let greeting: JSONValue = ["t": "app.state", "id": .string(UUID().uuidString.lowercased()), "active": true]
-        guard let sealed = try? channel?.seal(greeting.data, operationID: greeting["id"]?.string, now: now) else { return [] }
-        return [.send(sealed.json.text)]
+        let greeting: JSONValue = ["t": "app.state", "id": .string(UUID().uuidString.lowercased()), "active": .bool(isInFront)]
+        return seal(greeting, now: now, isPresence: true).map { [.send($0)] } ?? []
     }
 
     private mutating func denied(_ frame: JSONValue) -> [Effect] {

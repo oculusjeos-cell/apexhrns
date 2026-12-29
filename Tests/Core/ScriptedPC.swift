@@ -13,10 +13,11 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     private var sockets: [ScriptedSocket] = []
     private var channel: SecureChannel?
     private var nonce = ""
+    private var lastSalts: (phone: String, pc: String)?
     private var request: P256.KeyAgreement.PrivateKey?
     private var knownPhone: (signing: Data, exchange: Data)?
     private var received: [JSONValue] = []
-    private var greetingCount = 0
+    private var greetingList: [Bool?] = []
     private var refusals: [FrameRefusal] = []
     private var wire: [String] = []
 
@@ -62,8 +63,8 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     }
 
     var messages: [JSONValue] { lock.withLock { received } }
-    /// Sealed `app.state` frames that opened. The phone sends one by itself with every proof the PC takes.
-    var greetings: Int { lock.withLock { greetingCount } }
+    /// What the sealed `app.state` frames that opened said. The phone sends one by itself with every proof the PC takes.
+    var greetings: [Bool?] { lock.withLock { greetingList } }
     var types: [String] { messages.compactMap { $0["t"]?.string } }
     var refused: [FrameRefusal] { lock.withLock { refusals } }
     /// Every text the phone put on the wire, sealed or not.
@@ -199,9 +200,21 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
             return deny(nil, "device proof was rejected")
         }
         let salt = salt ?? ChannelSalts.make()
+        lastSalts = (phoneSalt, salt)
         channel = SecureChannel(id: channelID, keys: ChannelKeys(shared: shared, id: channelID, salts: ChannelSalts(phone: phoneSalt, pc: salt)), side: .pc)
         plain(["v": 1, "t": "pair.ready", "clientId": .string(phoneID), "nonce": .string(nonce), "salt": .string(salt)])
         if greets { say(["t": "ready", "app": "apex", "version": "4.2.0"]) }
+    }
+
+    /// Whether a frame opens with keys made anew from the two values of the last proof, or with another one from the PC.
+    func opens(_ text: String, pcSalt: String? = nil) -> Bool {
+        lock.withLock {
+            guard let lastSalts, let knownPhone, let shared = try? keys.sharedSecret(with: knownPhone.exchange),
+                  let json = try? JSONValue(parsing: text), let frame = SealedFrame(json) else { return false }
+            let salts = ChannelSalts(phone: lastSalts.phone, pc: pcSalt ?? lastSalts.pc)
+            var channel = SecureChannel(id: channelID, keys: ChannelKeys(shared: shared, id: channelID, salts: salts), side: .pc)
+            return (try? channel.open(frame, now: clock())) != nil
+        }
     }
 
     /// Out of nothing, as when the PC could not read a message.
@@ -221,7 +234,7 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
         }
         do throws(FrameRefusal) {
             guard let message = try channel?.open(frame, now: clock()) else { return }
-            if message["t"]?.string == "app.state" { greetingCount += 1 } else { received.append(message) }
+            if message["t"]?.string == "app.state" { greetingList.append(message["active"]?.bool) } else { received.append(message) }
         } catch {
             refusals.append(error)
         }
@@ -245,6 +258,10 @@ final class ScriptedSocket: Socket, @unchecked Sendable {
         throw SocketClosed(code: 1000, reason: "")
     }
 
+    func finish(_ text: String) {
+        hear(text)
+        close()
+    }
     func close() { input.finish() }
     func deliver(_ text: String) { input.yield(text) }
     func end(_ error: SocketClosed) { input.finish(throwing: error) }
@@ -299,6 +316,12 @@ final class ScriptedLink: PCLink {
     func load() -> Bool { isReadable }
     func connect() { connects += 1 }
     func disconnect() { disconnects += 1 }
+    private(set) var lastWords: [JSONValue] = []
+    var isInFront = false
+    func disconnect(saying message: JSONValue) {
+        lastWords.append(message)
+        disconnect()
+    }
     func reconnect() { reconnects += 1 }
     func send(_ message: JSONValue) { sent.append(message) }
     var isLinking = false

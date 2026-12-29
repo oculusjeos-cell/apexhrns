@@ -7,6 +7,8 @@ protocol Socket: Sendable {
     func send(_ text: String)
     /// The next frame. Throws `SocketClosed` when there are no more.
     func receive() async throws -> String
+    /// Closes once this text is out.
+    func finish(_ text: String)
     func close()
 }
 
@@ -51,6 +53,15 @@ private struct URLSessionSocket: Socket {
         } catch {
             let reason = task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
             throw SocketClosed(code: task.closeCode.rawValue, reason: reason)
+        }
+    }
+
+    func finish(_ text: String) {
+        task.send(.string(text)) { _ in close() }
+        // A dead connection never says that it is out.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            close()
         }
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What the engine hears from the connection, in order.
 enum LinkEvent: Sendable {
@@ -40,6 +41,11 @@ protocol PCLink: AnyObject {
     var removal: Refusal? { get }
     func connect()
     func disconnect()
+    /// Says one last thing before the connection closes.
+    func disconnect(saying message: JSONValue)
+    /// Whether somebody has the app in front of them. The PC holds its notifications back for a phone that says so,
+    /// and it is told with every proof.
+    var isInFront: Bool { get set }
     /// Drops the socket and starts over at once.
     func reconnect()
     /// Messages leave in the order of these calls, each sealed as it leaves.
@@ -77,6 +83,7 @@ final class SocketLink: PCLink {
     private var saved: SavedLink?
     /// The code in use and what became of it so far. It outlives a disconnect, so linking goes on after the app was away.
     private var attempt: Attempt?
+    private let front = Flag()
     private let makeKeys: () throws -> SavedKeys
     private var isLoaded = false
     private var run: Task<Void, Never>?
@@ -151,6 +158,19 @@ final class SocketLink: PCLink {
         run?.cancel()
         run = nil
         endSession()
+    }
+
+    func disconnect(saying message: JSONValue) {
+        let last = session
+        last?.staysOpen.isOn = true
+        session = nil
+        disconnect()
+        if let last { Task { await last.finish(saying: message) } }
+    }
+
+    var isInFront: Bool {
+        get { front.isOn }
+        set { front.isOn = newValue }
     }
 
     func reconnect() {
@@ -260,7 +280,7 @@ final class SocketLink: PCLink {
                 let machine = Handshake(
                     id: ticket.channel, keys: keys, stored: link.channel, code: code, fingerprint: link.fingerprint, label: label
                 )
-                let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, now: now)
+                let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, front: front, now: now)
                 guard !Task.isCancelled else {
                     await session.close()
                     return
@@ -445,6 +465,16 @@ extension RelayProblem {
     static let oldEpoch = RelayProblem(code: "old-epoch", text: "The connection to the PC is out of date. If this stays, remove the PC here and link it again.")
 }
 
+/// Read and written from anywhere.
+final class Flag: Sendable {
+    private let value = Mutex(false)
+
+    var isOn: Bool {
+        get { value.withLock { $0 } }
+        set { value.withLock { $0 = newValue } }
+    }
+}
+
 /// One socket's life. The actor makes "take the counter, seal, put on the wire" one step.
 actor LinkSession {
     struct Denial: Equatable, Sendable {
@@ -468,12 +498,16 @@ actor LinkSession {
     private let now: @Sendable () -> Date
     private var lastFrame: Date
     private var waitingSince: Date?
+    private let front: Flag
+    /// Something is still to be said, so the end of `events` does not close the socket.
+    nonisolated let staysOpen = Flag()
 
-    init(socket: any Socket, machine: Handshake, offset: Int64, timing: LinkTiming, now: @escaping @Sendable () -> Date) {
+    init(socket: any Socket, machine: Handshake, offset: Int64, timing: LinkTiming, front: Flag, now: @escaping @Sendable () -> Date) {
         self.socket = socket
         self.machine = machine
         self.offset = offset
         self.timing = timing
+        self.front = front
         self.now = now
         lastFrame = now()
         waitingSince = now()
@@ -488,6 +522,11 @@ actor LinkSession {
     }
 
     func close() { socket.close() }
+
+    func finish(saying message: JSONValue) {
+        guard let text = machine.seal(message, now: relayNow, isPresence: true) else { return socket.close() }
+        socket.finish(text)
+    }
 
     /// Ends when the socket does.
     func events() -> AsyncStream<Event> {
@@ -505,9 +544,10 @@ actor LinkSession {
                 if isDead { socket.close() } else { socket.send(#"{"t":"ping"}"#) }
             }
         }
-        continuation.onTermination = { [socket] _ in
-            reader.cancel()
+        continuation.onTermination = { [socket, staysOpen] _ in
             pinger.cancel()
+            guard !staysOpen.isOn else { return }
+            reader.cancel()
             socket.close()
         }
         return stream
@@ -520,7 +560,7 @@ actor LinkSession {
 
     private func handle(_ text: String) -> [Event] {
         lastFrame = now()
-        return machine.receive(text, now: relayNow).compactMap { effect -> Event? in
+        return machine.receive(text, now: relayNow, isInFront: front.isOn).compactMap { effect -> Event? in
             switch effect {
             case .send(let text):
                 waitingSince = now()
