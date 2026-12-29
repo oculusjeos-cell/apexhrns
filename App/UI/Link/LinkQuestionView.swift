@@ -39,7 +39,8 @@ struct LinkQuestionView: View {
             .task(id: question.text) {
                 let left = question.code.expiresAt.timeIntervalSinceNow
                 isOver = left <= 0
-                guard !isOver else { return }
+                // Whoever made the code chose its date. No wait is that long.
+                guard !isOver, left < 86_400 else { return }
                 try? await Task.sleep(for: .seconds(left))
                 if !Task.isCancelled { isOver = true }
             }
