@@ -21,7 +21,9 @@ struct ChatView: View {
         self.space = space
         let landing = Self.firstUnread(in: id, store: store)
         self.landing = landing
-        _model = State(initialValue: ChatModel(id: id))
+        let model = ChatModel(id: id)
+        model.follows = landing == nil
+        _model = State(initialValue: model)
         _position = State(initialValue: landing.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: Entry.ID.self))
     }
 
@@ -40,7 +42,13 @@ struct ChatView: View {
                 isAtEnd = atEnd
                 if atEnd { model.follows = true } else if isTouched { model.follows = false }
             }
+            // The dock grows with the keyboard, a draft or an ask. The end stays above it.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.bottom } action: { _, _ in keepToEnd() }
+            .task { keepToEnd() }
             .softEdges()
+            .shade(.top)
+            .shade(.bottom)
+            .overlay(alignment: .bottom) { latest(chat) }
             .background(Ink.bg)
             .bottomBar { dock(chat) }
             .navigationTitle(chat?.title ?? "")
@@ -64,8 +72,12 @@ struct ChatView: View {
             .group("chat")
     }
 
-    private func dock(_ chat: Chat?) -> some View {
-        VStack(spacing: 8) {
+    private func keepToEnd() {
+        if model.follows, !isTouched { position.scrollTo(edge: .bottom) }
+    }
+
+    private func latest(_ chat: Chat?) -> some View {
+        ZStack {
             if chat?.isStreaming == true, !isAtEnd, !model.follows {
                 LatestPill {
                     model.follows = true
@@ -73,6 +85,12 @@ struct ChatView: View {
                 }
                 .transition(.opacity)
             }
+        }
+        .animated(Motion.quick, value: isAtEnd || model.follows)
+    }
+
+    private func dock(_ chat: Chat?) -> some View {
+        VStack(spacing: 8) {
             AskBar(prefersPill: isTyping, space: space)
             if let chat {
                 if store.isCurrent {
@@ -87,7 +105,6 @@ struct ChatView: View {
         .padding(.top, 8)
         .padding(.bottom, isTyping ? 8 : 0)
         .animated(Motion.snap, value: chat?.isWorking)
-        .animated(Motion.quick, value: isAtEnd || model.follows)
     }
 
     private var offlineText: String? {
@@ -164,7 +181,7 @@ struct RunBar: View {
                     Text(isStopping || after.isSending ? "Stopping" : isArmed ? "Stopping after this step" : chat.phaseText)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Ink.label)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         .truncationMode(.middle)
                     if !isArmed, !typeSize.isAccessibilitySize, let start = chat.turnStartedAt, chat.isStreaming {
                         Elapsed(start: start).font(.subheadline).foregroundStyle(Ink.label2)

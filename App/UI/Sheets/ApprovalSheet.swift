@@ -59,11 +59,6 @@ struct ApprovalSheet: View {
                     CodeBlock(text: field.value).textSelection(.enabled)
                 }
             }
-            Color.clear
-                .frame(height: 1)
-                .padding(.vertical, -6)
-                .onScrollVisibilityChange(threshold: 0.5) { [digest = approval.digest] isSeen in if isSeen { read = digest } }
-                .id(approval.digest)
             FillGroup {
                 Fact(name: "Tool", value: approval.tool)
                 if let folder {
@@ -92,6 +87,13 @@ struct ApprovalSheet: View {
                         .padding([.horizontal, .bottom], 16)
                     }
                 }
+            }
+            // The end of the page. It needs a height of its own: an empty one never counts as seen.
+            .overlay(alignment: .bottom) {
+                Color.clear
+                    .frame(height: 2)
+                    .onScrollVisibilityChange(threshold: 0.5) { [digest = approval.digest] isSeen in if isSeen { read = digest } }
+                    .id(approval.digest)
             }
         }
         .padding(.horizontal, 24)

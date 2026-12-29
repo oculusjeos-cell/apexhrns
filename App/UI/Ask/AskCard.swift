@@ -79,6 +79,7 @@ struct AskHeader: View {
 
 /// Where it comes from and how much it can hurt, or that the answer did not arrive.
 struct AskSubline: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let ask: Ask
     let folder: String?
 
@@ -113,7 +114,8 @@ struct AskSubline: View {
         }
         .font(.subheadline)
         .foregroundStyle(Ink.label2)
-        .lineLimit(1)
+        // The risk is always readable, however large the text is.
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
     }
 }
 

@@ -24,6 +24,7 @@ final class ApexHRNSUITests: XCTestCase {
             self.app.searchFields.firstMatch.tap()
             self.app.typeText("tax")
         }
+        show("01h-home-scrolled", "homeBusy", "-lower", "YES") { self.app.swipeUp() }
     }
 
     func testHomeAway() {
@@ -78,6 +79,7 @@ final class ApexHRNSUITests: XCTestCase {
         let allow = app.buttons["allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
         XCTAssertFalse(allow.isEnabled, "a long input is read to its end first")
+        XCTAssertEqual(app.buttons.matching(identifier: "deny").count, 1, "the card behind the sheet is out of reach")
         for _ in 0..<8 where !allow.isEnabled { app.swipeUp() }
         XCTAssertTrue(allow.isEnabled, "read to the end")
         XCTAssertTrue(app.buttons["deny"].isEnabled)
@@ -139,6 +141,7 @@ final class ApexHRNSUITests: XCTestCase {
             _ = self.app.buttons["sliders"].waitForExistence(timeout: 5)
         }
         show("02q-chat-largest-text", "chatFinished", largest: true)
+        XCTAssertLessThan(app.buttons["more"].firstMatch.frame.maxY, composer.minY, "opens at the end")
         show("02r-chat-scrolled-up", "chatStreaming") {
             self.app.swipeDown()
             self.app.swipeDown()
@@ -152,6 +155,7 @@ final class ApexHRNSUITests: XCTestCase {
     func testComposer() {
         show("05-composer-running-dark", "chatStreaming", "-draft", "Skip the snapshot tests, they are slow")
         XCTAssertTrue(app.buttons["queue"].exists && app.buttons["steer"].exists)
+        assertAtEnd()
         show("05b-composer-stress-dark", "chatQueued") {
             self.app.descendants(matching: .any)["composer"].firstMatch.tap()
             self.app.typeText("Skip the snapshot tests")
@@ -162,6 +166,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("05e-composer-idle", "chatFinished", "-draft", "Now write the release note")
         XCTAssertTrue(app.buttons["send"].isEnabled)
         show("05f-composer-largest-text", "chatStreaming", "-draft", "Skip the snapshot tests", largest: true)
+        for name in ["queue", "steer"] {
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(app.buttons[name].frame), "\(name) is on the screen")
+        }
     }
 
     // MARK: Sheets
@@ -220,6 +227,8 @@ final class ApexHRNSUITests: XCTestCase {
     // MARK: Helpers
 
     /// The end of the reply stands right above the dock, inside the margins.
+    private var composer: CGRect { app.descendants(matching: .any)["composer"].firstMatch.frame }
+
     private func assertAtEnd() {
         let step = app.buttons["step-s-6"].frame, dock = app.buttons["phase"].frame
         XCTAssertEqual(step.minX, 16, accuracy: 1, "side margin")

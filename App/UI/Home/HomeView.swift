@@ -39,6 +39,7 @@ struct HomeView: View {
         .scrollContentBackground(.hidden)
         .background(Ink.bg)
         .softEdges()
+        .shade(.bottom)
         .refreshable { await refresh() }
         .overlay {
             if !search.isEmpty, active.isEmpty, days.isEmpty { ContentUnavailableView.search(text: search) }
@@ -66,6 +67,7 @@ struct HomeView: View {
         .matchedTransitionSource(id: "pc", in: space)
         ToolbarItem(placement: .largeSubtitle) {
             Text(store.headline.summary).font(.subheadline).foregroundStyle(Ink.label2)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         DefaultToolbarItem(kind: .search, placement: .bottomBar)
         ToolbarSpacer(.fixed, placement: .bottomBar)

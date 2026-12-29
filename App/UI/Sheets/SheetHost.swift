@@ -18,7 +18,10 @@ struct SheetHost: View {
             case .replace:
                 FittedPage {
                     LinkQuestionView().padding(EdgeInsets(top: 32, leading: 24, bottom: 12, trailing: 24))
-                } foot: {}
+                } foot: {
+                    // An empty foot would be measured as tall as the screen.
+                    Color.clear.frame(height: 1)
+                }
                 .transition(.opacity)
             case nil: Color.clear
             }

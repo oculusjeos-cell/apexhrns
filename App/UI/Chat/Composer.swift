@@ -5,6 +5,7 @@ struct Composer: View {
     @Environment(AppStore.self) private var store
     @Environment(Remote.self) private var remote
     @Environment(ChatModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let chat: Chat.ID
     let isRunning: Bool
     var isTyping: FocusState<Bool>.Binding
@@ -46,44 +47,49 @@ struct Composer: View {
         Binding { store.drafts[chat] ?? Draft() } set: { store.drafts[chat] = $0 }
     }
 
+    /// Side by side; at the largest text sizes the worded buttons take a line each.
     private func buttons(_ draft: Binding<Draft>) -> some View {
-        HStack(spacing: 8) {
+        let isStacked = typeSize.isAccessibilitySize
+        let layout = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             if let entry = model.editing {
                 Button("Cancel") {
                     model.editing = nil
                     store.drafts[chat] = Draft()
                 }
-                .buttonStyle(.action(.quiet, height: 36, isWide: false))
-                Spacer(minLength: 0)
+                .buttonStyle(.action(.quiet, height: 36, isWide: isStacked))
+                if !isStacked { Spacer(minLength: 0) }
                 Button {
                     remote.actions.edit(entry, text: draft.wrappedValue.text, in: chat)
                     model.editing = nil
                     model.picked = nil
                     clear()
                 } label: { worded("Resend", .send) }
-                    .buttonStyle(.action(.prominent, height: 36, isWide: false))
+                    .buttonStyle(.action(.prominent, height: 36, isWide: isStacked))
                     .disabled(draft.wrappedValue.isEmpty)
             } else {
-                AttachButton(draft: draft.wrappedValue, attaching: $attaching)
-                ModelChip(chat: chat)
-                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    AttachButton(draft: draft.wrappedValue, attaching: $attaching)
+                    ModelChip(chat: chat)
+                }
+                if !isStacked { Spacer(minLength: 0) }
                 if isRunning {
                     let hasFiles = !draft.wrappedValue.attachments.isEmpty
                     Button { queue(draft.wrappedValue) } label: { worded("Queue", .queue) }
-                        .buttonStyle(.action(hasFiles ? .prominent : .quiet, height: 36, isWide: false))
+                        .buttonStyle(.action(hasFiles ? .prominent : .quiet, height: 36, isWide: isStacked))
                         .keyboardShortcut(.return, modifiers: .option)
                         .disabled(draft.wrappedValue.isEmpty)
                         .accessibilityIdentifier("queue")
                     if !hasFiles {
                         Button { send(draft.wrappedValue, .steer) } label: { worded("Steer", .steer) }
-                            .buttonStyle(.action(.prominent, height: 36, isWide: false))
+                            .buttonStyle(.action(.prominent, height: 36, isWide: isStacked))
                             .keyboardShortcut(.return, modifiers: .command)
                             .disabled(draft.wrappedValue.isEmpty)
                             .accessibilityIdentifier("steer")
                     }
                 } else {
                     Button { send(draft.wrappedValue, .send) } label: { worded("Send", .send) }
-                        .buttonStyle(.action(.prominent, height: 36, isWide: false))
+                        .buttonStyle(.action(.prominent, height: 36, isWide: isStacked))
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(draft.wrappedValue.isEmpty)
                         .accessibilityIdentifier("send")

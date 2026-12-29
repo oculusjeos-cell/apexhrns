@@ -240,7 +240,7 @@ private struct DiffLine: View {
                 .padding(.trailing, 12)
         }
         .padding(.vertical, 1.5)
-        .background(tint)
+        .background { Rectangle().fill(tint) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken + line.text)
     }

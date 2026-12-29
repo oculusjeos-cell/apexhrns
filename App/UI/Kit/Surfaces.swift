@@ -17,6 +17,20 @@ extension View {
         scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
+    /// The background behind a bar, for screens where text would still read through the soft edge.
+    func shade(_ edge: VerticalEdge) -> some View {
+        overlay(alignment: edge == .top ? .top : .bottom) {
+            VStack(spacing: 0) {
+                if edge == .top { Color.clear.frame(height: 0).frame(maxWidth: .infinity).background(Ink.bg, ignoresSafeAreaEdges: .top) }
+                LinearGradient(colors: [Ink.bg, Ink.bg.opacity(0)], startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
+                    .frame(height: edge == .top ? 12 : 24)
+                if edge == .bottom { Color.clear.frame(height: 0).frame(maxWidth: .infinity).background(Ink.bg, ignoresSafeAreaEdges: .bottom) }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
     /// A bar at the bottom. What scrolls below it fades.
     func bottomBar(spacing: CGFloat = 0, @ViewBuilder content: () -> some View) -> some View {
         safeAreaBar(edge: .bottom, spacing: spacing, content: content)

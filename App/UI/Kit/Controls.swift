@@ -25,6 +25,7 @@ struct ActionButtonStyle: ButtonStyle {
                 .lineLimit(style.isWide ? 2 : 1)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(text)
+                .tint(text)
                 .padding(.horizontal, 14)
                 .frame(maxWidth: style.isWide ? .infinity : nil, minHeight: style.height)
                 .background(fill, in: .capsule)
@@ -69,7 +70,7 @@ struct ActionLabel: View {
     var body: some View {
         if isBusy {
             HStack(spacing: 8) {
-                ProgressView().tint(nil).controlSize(.small)
+                ProgressView().controlSize(.small)
                 Text(busyTitle)
             }
         } else {

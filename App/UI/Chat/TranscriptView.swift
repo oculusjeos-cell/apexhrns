@@ -21,8 +21,8 @@ struct TranscriptView: View {
             }
             // The margin is inside the entries: scrolling to one aligns its edge with the edge of the screen.
             .scrollTargetLayout()
-            .padding(.top, 8)
-            .padding(.bottom, 12)
+            .padding(.top, 14)
+            .padding(.bottom, 20)
         }
     }
 
