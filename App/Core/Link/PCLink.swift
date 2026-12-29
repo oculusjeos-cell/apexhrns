@@ -248,7 +248,7 @@ final class SocketLink: PCLink {
         }
         onEvent?(.linking(.linking))
         let link = SavedLink(
-            fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys, highestEpoch: known?.highestEpoch ?? 0
+            fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys
         )
         attempt = Attempt(link: link, code: code)
         start(link, code: code)
@@ -394,7 +394,6 @@ final class SocketLink: PCLink {
                 try Task.checkCancellation()
                 keyFirst = false
                 if code != nil { attempt?.isTaken = true }
-                guard ticket.channel.epoch >= link.highestEpoch else { throw RelayProblem.oldEpoch }
                 if let isOnline = ticket.isPCOnline { onEvent?(.presence(isOnline: isOnline)) }
                 let socket = try await transport.open(ticket, at: link.relay)
                 let machine = Handshake(
@@ -430,9 +429,6 @@ final class SocketLink: PCLink {
                     case .ready:
                         isProved = true
                         wait = timing.firstRetry
-                        // Not before: anyone can name an epoch, only the PC has its keys.
-                        let isNewEpoch = ticket.channel.epoch > link.highestEpoch
-                        link.highestEpoch = max(link.highestEpoch, ticket.channel.epoch)
                         if code != nil {
                             code = nil
                             attempt = nil
@@ -442,8 +438,6 @@ final class SocketLink: PCLink {
                             keep(link)
                             if let old { sayGoodbye(over: old) }
                             onEvent?(.linked(isSamePC: isSamePC, pcName: link.pcName))
-                        } else if isNewEpoch {
-                            keep(link)
                         }
                         onEvent?(.ready)
                     case .denied(let denial):
@@ -601,7 +595,6 @@ extension RelayProblem {
     static let codeIsOver: Set<String> = ["link-expired", "link-used", "link-unknown"]
     /// These say nothing about the phone or its code. The same again works later.
     static let passing: Set<String> = ["network", "bad-reply", "rate-limited", "challenge-expired", "desktop-offline", "clock"]
-    static let oldEpoch = RelayProblem(code: "old-epoch", text: "The connection to the PC is out of date. If this stays, remove the PC here and link it again.")
 }
 
 /// Read and written from anywhere.

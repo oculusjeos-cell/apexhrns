@@ -79,7 +79,7 @@ struct LinkTests {
         #expect(saved.channel?.desktopExchangeKey == pc.keys.exchangePublicKey)
         #expect(saved.pcSigningKey == pc.keys.signingPublicKey)
         #expect(saved.linkedAt == 1_800_000_000_000)
-        #expect(saved.highestEpoch == 7)
+        #expect(saved.channel?.id.epoch == 7)
         link.send(["t": "one", "id": "1"])
         link.send(["t": "two", "id": "2"])
         #expect(await eventually { pc.types == ["one", "two"] })
@@ -210,42 +210,58 @@ struct LinkTests {
 
     // MARK: Epochs
 
-    @Test func anOlderEpochIsRefused() async throws {
+    /// The relay starts over with any number when its own list changes. The PC's proof is what counts, not the order.
+    @Test func aLowerEpochGetsBackInByKey() async throws {
         let (link, ears) = try await linked()
-        link.disconnect()
-        pc.epoch = 6
-        link.connect()
-        #expect(await eventually { !ears.denials.isEmpty })
-        #expect(ears.denials.first?.code == .other("old-epoch"))
-        #expect(ears.readies == 1)
-        #expect(pc.connections == 1)
-        // A code of the same PC does not get around it.
-        link.link(with: try LinkCode(pc.code))
-        #expect(await eventually { ears.linking.last == .failed(RelayProblem.oldEpoch.text) })
-        #expect(link.isLinked)
-        link.disconnect()
-
-        pc.epoch = 9
-        link.connect()
-        #expect(await eventually { ears.readies == 2 })
-        #expect(vault.content?.highestEpoch == 9)
+        let before = try #require(vault.content)
+        for (count, epoch) in [Int64(3), 4_000_000_000, 1].enumerated() {
+            pc.epoch = epoch
+            pc.drop()
+            #expect(await eventually { ears.readies == count + 2 })
+            #expect(vault.content?.channel?.id.epoch == epoch)
+        }
+        #expect(pc.asked == [true, false, false, false])
+        #expect(vault.content?.keys == before.keys)
+        #expect(ears.denials.isEmpty)
         link.disconnect()
     }
 
-    /// The relay names the epoch. Only one the PC proved counts, or the relay could lock the phone out.
+    /// The relay names the epoch. Alone it changes nothing that is saved.
     @Test func anEpochNobodyProvedIsNotKept() async throws {
         let (link, ears) = try await linked()
-        link.disconnect()
-        pc.epoch = 4_000_000_000
+        let before = try #require(vault.content)
         pc.denial = ("not-ready", "Wait")
-        link.connect()
-        #expect(await eventually { pc.connections > 1 })
-        link.disconnect()
-        #expect(vault.content?.highestEpoch == 7)
-        pc.epoch = 7
+        for epoch in [Int64(3), 4_000_000_000] {
+            pc.epoch = epoch
+            pc.drop()
+            let connections = pc.connections
+            #expect(await eventually { pc.connections > connections + 1 })
+            #expect(vault.content == before)
+        }
         pc.denial = nil
-        link.connect()
+        #expect(ears.readies == 1)
         #expect(await eventually { ears.readies == 2 })
+        #expect(vault.content?.channel?.id.epoch == 4_000_000_000)
+        link.disconnect()
+    }
+
+    @Test func aNewEpochWhileThePCIsOfflineWaitsForIt() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.isOnline = false
+        pc.epoch = 3
+        pc.drop()
+        #expect(await eventually { pc.connections == 2 })
+        pc.drop()
+        #expect(await eventually { pc.connections == 3 })
+        #expect(link.isLinked)
+        #expect(vault.content == before)
+        #expect(ears.denials.isEmpty)
+        pc.isOnline = true
+        pc.askForProof()
+        #expect(await eventually { ears.readies == 2 })
+        #expect(vault.content?.channel?.id.epoch == 3)
+        #expect(pc.asked == [true, false, false])
         link.disconnect()
     }
 
