@@ -434,6 +434,22 @@ struct EngineConnectionTests {
         #expect(store.chats.map(\.id) == ["c1"])
     }
 
+    @Test(arguments: [LinkingState.expired, .failed("This iPhone could not open its key. Link it again.")])
+    func aRelinkThatFailsKeepsTheChats(ending: LinkingState) {
+        let rig = Rig.live()
+        rig.engine.didEnterBackground()
+        rig.engine.didBecomeActive()
+        rig.link.fingerprint = Data(repeating: 97, count: 32).base64URL
+        rig.engine.link(with: code("a"))
+        rig.link.isLinking = false
+        rig.link.onEvent?(.linking(ending))
+        #expect(rig.store.linking == ending)
+        #expect(rig.store.link.phase != .notLinked)
+        #expect(rig.store.link.removal == nil)
+        #expect(rig.store.chats.map(\.id) == ["c1"])
+        #expect(rig.cache.state()?.chats.map(\.id) == ["c1"])
+    }
+
     @Test func comesBackFromItsOwnCopy() {
         let first = Rig.live()
         first.open("c1", [["id": "u1", "role": "user", "content": "x", "ts": 1]])

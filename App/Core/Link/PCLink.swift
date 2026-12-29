@@ -76,16 +76,26 @@ final class SocketLink: PCLink {
     private let now: @Sendable () -> Date
     private var saved: SavedLink?
     /// The code in use and what became of it so far. It outlives a disconnect, so linking goes on after the app was away.
-    private var attempt: (link: SavedLink, code: LinkCode)?
+    private var attempt: Attempt?
+    private let makeKeys: () throws -> SavedKeys
     private var isLoaded = false
     private var run: Task<Void, Never>?
     private var session: LinkSession?
     private var outbox: AsyncStream<JSONValue>.Continuation?
 
+    private struct Attempt {
+        var link: SavedLink
+        let code: LinkCode
+        /// The relay gave a ticket for the code once.
+        var isTaken = false
+    }
+
     init(
         signIn: any SignIn, transport: any SocketTransport, vault: any LinkVault, label: String,
-        timing: LinkTiming = LinkTiming(), now: @escaping @Sendable () -> Date = { .now }
+        timing: LinkTiming = LinkTiming(), now: @escaping @Sendable () -> Date = { .now },
+        makeKeys: @escaping () throws -> SavedKeys = SavedKeys.make
     ) {
+        self.makeKeys = makeKeys
         self.signIn = signIn
         self.transport = transport
         self.vault = vault
@@ -122,7 +132,12 @@ final class SocketLink: PCLink {
             return
         }
         if let attempt {
-            start(attempt.link, code: attempt.code)
+            guard attempt.code.expiresAt > now() else {
+                onEvent?(.linking(.expired))
+                finish(wasLinking: true)
+                return
+            }
+            start(attempt.link, code: attempt.code, keyFirst: attempt.isTaken)
             return
         }
         guard let usable else {
@@ -159,7 +174,7 @@ final class SocketLink: PCLink {
         }
         // The same keys again when this phone links to the same PC once more.
         let known = saved?.fingerprint == code.fingerprint ? saved : nil
-        guard let keys = known?.keys ?? (try? SavedKeys.make()) else {
+        guard let keys = known?.keys ?? (try? makeKeys()) else {
             onEvent?(.linking(.failed("This iPhone could not make its key.")))
             finish(wasLinking: true)
             return
@@ -168,7 +183,7 @@ final class SocketLink: PCLink {
         let link = SavedLink(
             fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys, highestEpoch: known?.highestEpoch ?? 0
         )
-        attempt = (link, code)
+        attempt = Attempt(link: link, code: code)
         start(link, code: code)
     }
 
@@ -209,8 +224,8 @@ final class SocketLink: PCLink {
         try? vault.save(link)
     }
 
-    private func start(_ link: SavedLink, code: LinkCode?) {
-        run = Task { [weak self] in await self?.loop(link, code: code) }
+    private func start(_ link: SavedLink, code: LinkCode?, keyFirst: Bool = false) {
+        run = Task { [weak self] in await self?.loop(link, code: code, keyFirst: keyFirst) }
     }
 
     private func endSession() {
@@ -220,7 +235,8 @@ final class SocketLink: PCLink {
         session = nil
     }
 
-    private func loop(_ first: SavedLink, code firstCode: LinkCode?) async {
+    private func loop(_ first: SavedLink, code firstCode: LinkCode?, keyFirst: Bool) async {
+        var keyFirst = keyFirst
         var link = first
         var code = firstCode
         var wait = timing.firstRetry
@@ -228,16 +244,16 @@ final class SocketLink: PCLink {
             guard !Task.isCancelled else { return }
             let text = "This iPhone could not open its key. Link it again."
             onEvent?(code == nil ? .denied(Refusal(code: .other("bad-keys"), text: text)) : .linking(.failed(text)))
-            attempt = nil
-            run = nil
-            return
+            return finish(wasLinking: code != nil)
         }
 
         while !Task.isCancelled {
             onEvent?(.connecting)
             do {
-                let ticket = try await ticket(for: link, keys: keys, code: code)
+                let ticket = try await ticket(for: link, keys: keys, code: code, keyFirst: keyFirst)
                 try Task.checkCancellation()
+                keyFirst = false
+                if code != nil { attempt?.isTaken = true }
                 guard ticket.channel.epoch >= link.highestEpoch else { throw RelayProblem.oldEpoch }
                 if let isOnline = ticket.isPCOnline { onEvent?(.presence(isOnline: isOnline)) }
                 let socket = try await transport.open(ticket, at: link.relay)
@@ -308,7 +324,17 @@ final class SocketLink: PCLink {
 
     /// A code that is over may be over because of this phone: the PC took it and the answer got lost. Then the
     /// phone's own key gets in. The code stays with the pairing that follows, where the PC judges it again.
-    private func ticket(for link: SavedLink, keys: any DeviceKeys, code: LinkCode?) async throws -> Ticket {
+    ///
+    /// `keyFirst`: the relay took the code before the app went away, so it is not handed over again unless the relay
+    /// says it does not know the phone.
+    private func ticket(for link: SavedLink, keys: any DeviceKeys, code: LinkCode?, keyFirst: Bool) async throws -> Ticket {
+        if keyFirst {
+            do {
+                return try await signIn.ticket(relay: link.relay, bridgeID: link.bridgeID, keys: keys, code: nil)
+            } catch let problem as RelayProblem where !RelayProblem.passing.contains(problem.code) {
+                try Task.checkCancellation()
+            }
+        }
         do {
             return try await signIn.ticket(relay: link.relay, bridgeID: link.bridgeID, keys: keys, code: code)
         } catch let problem as RelayProblem where code != nil && RelayProblem.codeIsOver.contains(problem.code) {

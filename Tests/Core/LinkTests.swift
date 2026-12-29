@@ -506,6 +506,132 @@ struct LinkTests {
         link.disconnect()
     }
 
+    @Test func aCodeTheRelayTookIsNotSentAgain() async throws {
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        link.disconnect()
+        pc.denial = nil
+        pc.greets = false
+        link.connect()
+        #expect(await eventually { pc.connections == 2 })
+        #expect(pc.asked == [true, false])
+        // The PC took the proof, but nothing sealed came yet.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(ears.readies == 0)
+        #expect(ears.linked.isEmpty)
+        #expect(!link.isLinked)
+        #expect(vault.content == nil)
+        pc.say(["t": "ready", "app": "apex", "version": "4.2.0"])
+        #expect(await eventually { ears.linked == [false] && ears.readies == 1 })
+        link.disconnect()
+    }
+
+    @Test func aRelayThatDoesNotKnowThePhoneYetTakesTheCodeAgain() async throws {
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        link.disconnect()
+        pc.denial = nil
+        pc.keyProblem = RelayProblem(code: "unknown-key", text: "No")
+        link.connect()
+        #expect(await eventually { ears.readies == 1 })
+        #expect(pc.asked == [true, false, true])
+        link.disconnect()
+    }
+
+    @Test(arguments: [false, true])
+    func aCodeThatRanOutWhileAwayIsOver(isKept: Bool) async throws {
+        let clock = Mutex(Date.now)
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", now: { clock.withLock { $0 } })
+        let ears = Ears(link)
+        if isKept {
+            link.link(with: try LinkCode(pc.code))
+            #expect(await eventually { ears.readies == 1 })
+        }
+        let before = vault.content
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        link.disconnect()
+        pc.denial = nil
+        let asked = pc.asked.count
+        clock.withLock { $0 += 301 }
+        link.connect()
+        #expect(ears.linking.last == .expired)
+        #expect(!link.isLinking)
+        #expect(link.isLinked == isKept)
+        if isKept {
+            // Only the kept PC's own way in is used.
+            #expect(await eventually { pc.asked.count == asked + 1 })
+            #expect(pc.asked.last == false)
+        } else {
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(pc.asked.count == asked)
+        }
+        #expect(vault.content?.keys == before?.keys)
+        #expect(vault.content?.fingerprint == before?.fingerprint)
+        #expect(ears.removals.isEmpty)
+        link.disconnect()
+    }
+
+    // MARK: A relink that never starts
+
+    enum Obstacle: CaseIterable { case expired, noNewKey }
+
+    @Test(arguments: Obstacle.allCases)
+    func theKeptPCComesBack(obstacle: Obstacle) async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        let before = try #require(vault.content)
+
+        struct NoKey: Error {}
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", makeKeys: { throw NoKey() })
+        let ears = Ears(link)
+        link.connect()
+        #expect(await eventually { ears.readies == 1 })
+        let asked = pc.asked.count
+        switch obstacle {
+        case .expired: link.link(with: try LinkCode(ScriptedPC(clock: { Date.now.milliseconds - 3_600_000 }).code))
+        case .noNewKey: link.link(with: try LinkCode(ScriptedPC().code))
+        }
+        #expect(ears.linking == [obstacle == .expired ? .expired : .failed("This iPhone could not make its key.")])
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.asked.dropFirst(asked) == [false])
+        #expect(vault.content == before)
+        #expect(ears.linked.isEmpty && ears.removals.isEmpty)
+        #expect(link.fingerprint == pc.fingerprint)
+        link.disconnect()
+    }
+
+    /// A key the phone cannot open now is not a key that is gone.
+    @Test func aKeyThatDoesNotOpenFailsAndStays() async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        var broken = try #require(vault.content)
+        broken.keys.signing = Data([1, 2, 3])
+        try vault.save(broken)
+        let writes = vault.writes
+
+        let link = phone()
+        let ears = Ears(link)
+        let asked = pc.asked.count
+        link.link(with: try LinkCode(pc.code))
+        let words = "This iPhone could not open its key. Link it again."
+        #expect(await eventually { ears.linking.last == .failed(words) })
+        #expect(await eventually { !ears.denials.isEmpty })
+        #expect(ears.denials.allSatisfy { $0.code == .other("bad-keys") })
+        #expect(!link.isLinking)
+        #expect(link.isLinked)
+        #expect(link.removal == nil)
+        #expect(ears.removals.isEmpty)
+        #expect(!ears.events.contains { if case .notLinked = $0 { true } else { false } })
+        #expect(vault.writes == writes)
+        #expect(vault.content == broken)
+        #expect(pc.asked.count == asked)
+        link.disconnect()
+    }
+
     // MARK: Every no
 
     enum Ending: CaseIterable { case lifeOver, signedOut, noReason, resync, closedOnly }
