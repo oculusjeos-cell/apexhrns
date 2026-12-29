@@ -417,6 +417,45 @@ struct EngineConnectionTests {
         #expect(rig.link.last("app.state")?["active"]?.bool == false)
     }
 
+    @Test func unlinkingWaitsForTheLink() {
+        let rig = Rig.live()
+        rig.engine.didEnterBackground()
+        rig.engine.didBecomeActive()
+        rig.link.onEvent?(.ready)
+        rig.engine.unlink()
+        rig.engine.unlink()
+        #expect(rig.link.unlinks == 1)
+        #expect(rig.store.state(of: .unlink).isSending)
+        #expect(rig.store.chats.map(\.id) == ["c1"])
+
+        rig.link.onEvent?(.unlinkFailed("Disk full."))
+        #expect(rig.store.state(of: .unlink) == .failed(ActionFailure(.refused, message: "Disk full.")))
+        #expect(rig.store.chats.map(\.id) == ["c1"])
+        #expect(rig.cache.state() != nil)
+        #expect(rig.store.link.fingerprint == "this-pc")
+
+        rig.engine.unlink()
+        #expect(rig.store.state(of: .unlink).isSending)
+        rig.link.erase()
+        #expect(rig.store.link.phase == .notLinked)
+        #expect(rig.store.link.fingerprint == nil)
+        #expect(rig.store.link.removal == nil)
+        #expect(rig.store.chats.isEmpty)
+        #expect(rig.cache.state() == nil)
+        #expect(rig.store.state(of: .unlink) == .idle)
+        #expect(rig.store.linking == .scanning)
+    }
+
+    /// Another PC's code would ask whether to leave the PC. That was already said.
+    @Test func aNewCodeWhileUnlinkingAsksNothing() {
+        let rig = Rig.live()
+        rig.engine.unlink()
+        rig.engine.link(with: code("a"))
+        #expect(rig.store.replacement == nil)
+        #expect(rig.link.codes.count == 1)
+        #expect(rig.store.chats.isEmpty)
+    }
+
     @Test func givingUpALinkErasesNothing() {
         let first = Rig.live()
         first.engine.didEnterBackground()

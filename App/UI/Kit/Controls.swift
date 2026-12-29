@@ -176,6 +176,8 @@ struct ConfirmRow: View {
     /// What the second yes asks, when one is not enough.
     var secondQuestion: String?
     var state: ActionState = .idle
+    /// Said under the title when it failed, where "Not sent" would be wrong.
+    var failed: String?
     var isEnabled = true
     let action: () -> Void
 
@@ -193,9 +195,12 @@ struct ConfirmRow: View {
             } else if step == 0 {
                 Button { advance() } label: {
                     HStack {
-                        Text(title)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title)
+                            if state.failure != nil, let failed { Text(failed).font(.subheadline).foregroundStyle(Ink.label2) }
+                        }
                         Spacer()
-                        if state.failure != nil { NotSentTag() }
+                        if state.failure != nil, failed == nil { NotSentTag() }
                     }
                     .contentShape(.rect)
                 }

@@ -27,7 +27,7 @@ final class AppCore {
     static func live() -> AppCore {
         let link = SocketLink(
             signIn: DeviceSignIn(relay: URLSessionRelay()), transport: URLSessionTransport(),
-            vault: KeychainVault(), label: UIDevice.current.name
+            vault: KeychainVault(), line: line, label: UIDevice.current.name
         )
         let store = AppStore()
         let engine = Engine(store: store, link: link, cache: FileCache())

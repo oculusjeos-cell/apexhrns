@@ -4,7 +4,7 @@ import Foundation
 
 /// A desktop and its relay, in memory. It pairs and seals like the real one, writes down what it is
 /// asked, and says only what a test tells it to say.
-final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
+final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable {
     private(set) var id: ChannelID
     let keys = SoftwareKeys()
     let bridgeID = String(repeating: "ab", count: 32)
@@ -113,6 +113,44 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
             sockets.append(socket)
             if isOnline { askForProof() }
             return socket
+        }
+    }
+
+    // MARK: Without a connection
+
+    enum LetterAnswer {
+        /// The PC's own sealed reply.
+        case sealed([String: JSONValue])
+        /// The relay's word.
+        case relay(String)
+        case problem(RelayProblem)
+        /// The relay takes it and says nothing for this long.
+        case silence(Duration)
+    }
+
+    var letterAnswer = LetterAnswer.problem(.offline)
+    /// The PC answers `phone.unlink` on the connection with these.
+    var farewells: [JSONValue] = []
+    private var letterList: [(phone: String, payload: JSONValue)] = []
+    /// What came as one sealed message without a connection, and which phone sent it.
+    var letters: [(phone: String, payload: JSONValue)] { lock.withLock { letterList } }
+
+    func call(_ call: RelayCall, _ body: JSONValue, at relay: URL) async throws -> JSONValue {
+        let (phone, answer) = lock.withLock { (knownPhone?.exchange, letterAnswer) }
+        guard call == .message, let phone else { throw RelayProblem.badReply }
+        if case .problem(let problem) = answer { throw problem }
+        let request = OneShotRequest(reading: body)
+        let key = OneShotRequest.key(shared: try keys.sharedSecret(with: phone), salt: request.salt, sender: .phone)
+        let box = try AES.GCM.SealedBox(nonce: .init(data: request.iv), ciphertext: request.ciphertext, tag: request.tag)
+        let payload = try JSONValue(parsing: AES.GCM.open(box, using: key, authenticating: request.associatedData(from: .phone)))
+        lock.withLock { letterList.append((request.keyID, payload)) }
+        switch answer {
+        case .sealed(let fields): return try QuickAnswerTests.reply(body, pc: keys, phone: phone, fields)
+        case .relay(let code): return ["ok": false, "code": .string(code)]
+        case .problem(let problem): throw problem
+        case .silence(let duration):
+            await Task.detached { try? await Task.sleep(for: duration) }.value
+            throw RelayProblem.network
         }
     }
 
@@ -234,10 +272,27 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
         }
         do throws(FrameRefusal) {
             guard let message = try channel?.open(frame, now: clock()) else { return }
+            if message["t"]?.string == "phone.unlink" {
+                for answer in farewells {
+                    var fields = answer.object ?? [:]
+                    if fields["id"] == "same" { fields["id"] = message["id"] }
+                    if fields["t"] == "deauth" { plain(.object(fields)) } else { say(.object(fields)) }
+                }
+            }
             if message["t"]?.string == "app.state" { greetingList.append(message["active"]?.bool) } else { received.append(message) }
         } catch {
             refusals.append(error)
         }
+    }
+}
+
+extension OneShotRequest {
+    init(reading json: JSONValue) {
+        func bytes(_ key: String) -> Data { json[key]?.string.flatMap { Data(base64URL: $0) } ?? Data() }
+        self.init(
+            bridgeID: json["bridgeId"]?.string ?? "", keyID: json["phoneKeyId"]?.string ?? "", messageID: json["messageId"]?.string ?? "",
+            timestamp: json["ts"]?.int ?? 0, salt: bytes("salt"), iv: bytes("iv"), ciphertext: bytes("ciphertext"), tag: bytes("tag"), signature: bytes("signature")
+        )
     }
 }
 
@@ -334,10 +389,16 @@ final class ScriptedLink: PCLink {
         isLinking = false
         onEvent?(.linking(.scanning))
     }
+    private(set) var unlinks = 0
     func unlink() {
+        guard isLinked else { return erase() }
+        unlinks += 1
+    }
+    func erase() {
         isLinked = false
         removal = nil
         fingerprint = nil
+        onEvent?(.unlinked)
     }
     func rename(pc: String) { pcName = pc }
 

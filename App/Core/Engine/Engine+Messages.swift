@@ -30,7 +30,9 @@ extension Engine {
             noteRefusal(item)
         case .toast(let toast): apply(toast)
         case .problem(let problem): apply(problem)
-        case .protocolError(let id, let type, let error):
+        // The link asked for it and hears it first.
+        case .unlinkResult: break
+        case .protocolError(let id, let type, _, let error):
             count("protocol.error.\(type?.prefix(48) ?? "")", in: \.refused)
             guard let item = resolve(id) ?? resolve(where: { item in item.messages.contains { $0["id"]?.string == id && id != nil } }) else { return }
             fail(item, ActionFailure(.refused, message: error.isEmpty ? nil : error))

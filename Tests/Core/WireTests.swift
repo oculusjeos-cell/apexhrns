@@ -149,6 +149,27 @@ struct SealedFrameTests {
         }
     }
 
+    @Test func unlinkOverTheConnection() throws {
+        let vector = try vectors.vector("14_phone_unlink")
+        for (name, side) in [("phoneToDesktop", Side.phone), ("desktopToPhone", .pc)] {
+            let expected = try #require(SealedFrame(try vector.value("connection", name, "frame")))
+            let text = try vector.string("connection", name, "plaintext")
+            var channel = SecureChannel(id: id, keys: keys, side: side, lastSent: expected.counter - 1)
+            let sealed = try channel.seal(Data(text.utf8), operationID: expected.operationID, now: expected.expiresAt - SecureChannel.lifetime, iv: expected.iv)
+            #expect(try sealed.associatedData == vector.hex("connection", name, "associatedData", "utf8Hex"))
+            #expect(sealed == expected)
+            var other = SecureChannel(id: id, keys: keys, side: side == .pc ? .phone : .pc)
+            let opened = try other.open(expected, now: 1_800_000_000_000)
+            #expect(try opened == JSONValue(parsing: text))
+            if side == .phone {
+                #expect(opened == ["v": 1, "t": "phone.unlink", "id": opened["id"] ?? .null])
+                #expect(opened["id"]?.string == expected.operationID)
+            } else {
+                #expect(Decoded(opened).message == .unlinkResult(id: expected.operationID, ok: true, error: nil))
+            }
+        }
+    }
+
     @Test(arguments: ["accepted", "replayed", "rollback", "expired"])
     func refusesLikeTheDesktop(_ name: String) throws {
         let vector = try vectors.vector("7_refusals")
@@ -437,6 +458,29 @@ struct ProvisionalVectorTests {
         let reply = request.open(reply: try vector.value("reply", "message"), keys: phone, desktopExchangeKey: pc.exchangePublicKey)
         #expect(try reply == JSONValue(parsing: vector.string("reply", "opened")))
         #expect(QuickAnswer.read(try #require(reply)) == .done(.allowed))
+    }
+
+    /// One field only, so the sealed bytes are the desktop's too.
+    @Test func unlinkWithoutAConnection() throws {
+        let vector = try vectors.vector("14_phone_unlink")
+        let pc = try vectors.pcKeys
+        let message = try vector.value("oneShot", "request", "message")
+        let request = try OneShotRequest(
+            ["type": "phone.unlink"], bridgeID: vectors.id("bridgeId"), keys: phone, desktopExchangeKey: pc.exchangePublicKey,
+            now: vector.int("oneShot", "request", "message", "ts"), messageID: vector.string("oneShot", "request", "message", "messageId"),
+            salt: vector.bytes("oneShot", "request", "message", "salt"), iv: vector.bytes("oneShot", "request", "message", "iv")
+        )
+        #expect(try JSONValue(parsing: vector.string("oneShot", "request", "opened")) == ["type": "phone.unlink"])
+        #expect(try request.ciphertext == vector.bytes("oneShot", "request", "message", "ciphertext"))
+        #expect(try request.tag == vector.bytes("oneShot", "request", "message", "tag"))
+        #expect(try request.sealedHash == vector.string("oneShot", "request", "sealedHash"))
+        #expect(try request.signedBytes == vector.hex("oneShot", "request", "signedText", "utf8Hex"))
+        #expect(isSigned(request.signedBytes, by: phone.signingPublicKey, signature: try vector.bytes("oneShot", "request", "message", "signature")))
+        #expect(OneShotRequest(reading: message).json == message)
+
+        let reply = request.open(reply: try vector.value("oneShot", "reply", "message"), keys: phone, desktopExchangeKey: pc.exchangePublicKey)
+        #expect(try reply == JSONValue(parsing: vector.string("oneShot", "reply", "opened")))
+        #expect(reply?["ok"]?.bool == true)
     }
 
     private func open(_ message: JSONValue, with key: Data, data: Data) throws -> JSONValue {

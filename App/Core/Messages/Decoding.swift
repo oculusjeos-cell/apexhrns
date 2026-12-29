@@ -86,7 +86,9 @@ private extension Inbound {
                 retryAt: f.date("retryAt") ?? f.object("quota")?.date("resetAt"), date: f.date("ts")
             ))
         case "protocol.error":
-            self = .protocolError(id: f.id("id"), type: f.id("frameType"), error: f.string("error") ?? "")
+            self = .protocolError(id: f.id("id"), type: f.id("frameType"), code: f.id("code"), error: f.string("error") ?? "")
+        case "phone.unlink.result":
+            self = .unlinkResult(id: f.id("id"), ok: try f.needBool("ok"), error: f.string("error"))
         case "session.created":
             self = .created(Created(
                 id: f.id("id"), createID: f.id("createId"), chat: f.id("sessionId"), ok: try f.needBool("ok"),

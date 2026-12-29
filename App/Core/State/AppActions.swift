@@ -15,7 +15,8 @@ protocol AppActions: AnyObject {
     func cancelReplace()
     /// Stops the linking that is under way. The PC of before and its chats stay, and nothing is erased.
     func cancelLinking()
-    /// Erases the link and everything of the PC on this phone.
+    /// `.unlink`. Asks the PC to let this phone go and erases the link and everything of the PC here. When the PC
+    /// says that it could not, everything stays. One that does not answer holds nobody up.
     func unlink()
 
     // Being on screen

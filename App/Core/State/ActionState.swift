@@ -78,4 +78,5 @@ enum ActionKey: Hashable, Sendable {
     case switchAccount(String)
     case checkUpdate
     case updatePC
+    case unlink
 }

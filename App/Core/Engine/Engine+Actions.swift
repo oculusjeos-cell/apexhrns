@@ -9,6 +9,8 @@ extension Engine: AppActions {
             store.linking = .notAnApexCode
             return
         }
+        // A new code does not wait for the old PC's answer.
+        if store.state(of: .unlink).isSending { link.erase() }
         guard isLinkReadable() else {
             store.linking = .failed(Refusal.unreadable.text)
             return
@@ -41,10 +43,9 @@ extension Engine: AppActions {
     }
 
     func unlink() {
+        guard !store.state(of: .unlink).isSending else { return }
+        store.actions[.unlink] = .sending
         link.unlink()
-        forgetPC()
-        store.link.fingerprint = nil
-        store.linking = .scanning
     }
 
     // MARK: Being on screen

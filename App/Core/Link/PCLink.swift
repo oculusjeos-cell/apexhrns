@@ -21,6 +21,10 @@ enum LinkEvent: Sendable {
     /// Removed on the PC. Proven means the PC signed it: the link and its keys are gone. Otherwise only the
     /// relay says so, and everything is kept in case it is not true.
     case removed(Refusal, isProven: Bool)
+    /// The person unlinked this phone here. The link and its keys are gone.
+    case unlinked
+    /// The PC said that it could not let this phone go. Everything is as before.
+    case unlinkFailed(String?)
     case linking(LinkingState)
     case notLinked
 }
@@ -55,7 +59,11 @@ protocol PCLink: AnyObject {
     var isLinking: Bool { get }
     /// Gives up that attempt and goes back to what was kept before it. Without one it does nothing.
     func cancelLinking()
+    /// Tells the PC and erases the link: `unlinked` follows, or `unlinkFailed` when the PC could not do it.
+    /// A PC that does not answer holds nobody up.
     func unlink()
+    /// Erases the link at once and waits for nobody.
+    func erase()
     func rename(pc: String)
 }
 
@@ -67,6 +75,38 @@ struct LinkTiming: Sendable {
     var firstRetry: Double = 1
     var retryGrowth: Double = 1.7
     var longestRetry: Double = 20
+    /// So long the PC may take to let this phone go.
+    var farewell: Duration = .seconds(8)
+}
+
+/// This phone's own unlink, on its way to the PC.
+private struct Farewell: Sendable {
+    enum Word: Sendable {
+        /// The PC let the phone go, or there is nobody left to wait for.
+        case done
+        /// The PC still has the phone.
+        case refused(String?)
+        /// No answer comes over the connection.
+        case lineLost
+    }
+
+    static let type = "phone.unlink"
+    static let letter: JSONValue = ["type": .string(type)]
+
+    let id = UUID().uuidString.lowercased()
+    let say: AsyncStream<Word>.Continuation
+
+    var message: JSONValue { ["v": 1, "t": .string(Self.type), "id": .string(id)] }
+
+    func hear(_ message: Inbound?) {
+        switch message {
+        case .unlinkResult(let other, let ok, let error)? where other == id: say.yield(ok ? .done : .refused(error))
+        // A PC from before it could be asked. It has no other answer, and the person's word stands.
+        case .protocolError(let other, let type, let code, let error)? where other == id || type == Self.type:
+            say.yield(code == "unsupported" ? .done : .refused(error))
+        default: break
+        }
+    }
 }
 
 /// Tickets, sockets, pairing, sealing and coming back after a drop.
@@ -78,6 +118,7 @@ final class SocketLink: PCLink {
     private let transport: any SocketTransport
     private let vault: any LinkVault
     private let timing: LinkTiming
+    private let line: DirectLine
     private let label: String
     private let now: @Sendable () -> Date
     private var saved: SavedLink?
@@ -85,6 +126,10 @@ final class SocketLink: PCLink {
     private var attempt: Attempt?
     private let front = Flag()
     private let makeKeys: () throws -> SavedKeys
+    /// While it is set the relay's word that this phone is gone is what was asked for.
+    private var farewell: Farewell?
+    /// The PC proved itself on this connection and is there.
+    private var isProved = false
     private var isLoaded = false
     private var run: Task<Void, Never>?
     private var session: LinkSession?
@@ -98,7 +143,7 @@ final class SocketLink: PCLink {
     }
 
     init(
-        signIn: any SignIn, transport: any SocketTransport, vault: any LinkVault, label: String,
+        signIn: any SignIn, transport: any SocketTransport, vault: any LinkVault, line: DirectLine, label: String,
         timing: LinkTiming = LinkTiming(), now: @escaping @Sendable () -> Date = { .now },
         makeKeys: @escaping () throws -> SavedKeys = SavedKeys.make
     ) {
@@ -106,6 +151,7 @@ final class SocketLink: PCLink {
         self.signIn = signIn
         self.transport = transport
         self.vault = vault
+        self.line = line
         self.label = label
         self.timing = timing
         self.now = now
@@ -133,7 +179,7 @@ final class SocketLink: PCLink {
     var removal: Refusal? { saved?.removal.map { Refusal(code: .unlinked, text: $0) } }
 
     func connect() {
-        guard run == nil else { return }
+        guard run == nil, farewell == nil else { return }
         guard load() else {
             onEvent?(.denied(.unreadable))
             return
@@ -181,6 +227,7 @@ final class SocketLink: PCLink {
     func send(_ message: JSONValue) { outbox?.yield(message) }
 
     func link(with code: LinkCode) {
+        if farewell != nil { erase() }
         attempt = nil
         disconnect()
         guard load() else {
@@ -208,9 +255,13 @@ final class SocketLink: PCLink {
     }
 
     func cancelLinking() {
-        guard isLinking else { return }
+        guard let given = attempt else { return }
         attempt = nil
         disconnect()
+        // The PC took this phone already. With the kept link's own key that would end the kept link.
+        if given.link.channel != nil, given.link.keys != saved?.keys {
+            Task { [line] in _ = await line.send(Farewell.letter, over: given.link) }
+        }
         onEvent?(.linking(.scanning))
         guard isLinked else { return }
         // The kept link was let go for the attempt.
@@ -219,10 +270,70 @@ final class SocketLink: PCLink {
     }
 
     func unlink() {
+        guard self.farewell == nil else { return }
+        guard load() else {
+            onEvent?(.unlinkFailed(Refusal.unreadable.text))
+            return
+        }
+        guard let link = usable else { return erase() }
+        if isLinking {
+            attempt = nil
+            disconnect()
+        }
+        let (words, say) = AsyncStream.makeStream(of: Farewell.Word.self)
+        let farewell = Farewell(say: say)
+        self.farewell = farewell
+        if isProved { send(farewell.message) } else { say.yield(.lineLost) }
+        Task { [weak self] in await self?.leave(link, farewell, words) }
+    }
+
+    /// Over the connection for half the time, then without one. The person asked for it, so only the PC's own no keeps the link.
+    private func leave(_ link: SavedLink, _ farewell: Farewell, _ words: AsyncStream<Farewell.Word>) async {
+        let half = Task { [timing] in
+            try? await Task.sleep(for: timing.farewell / 2)
+            farewell.say.yield(.lineLost)
+        }
+        let all = Task { [timing] in
+            try? await Task.sleep(for: timing.farewell)
+            farewell.say.yield(.done)
+        }
+        defer {
+            half.cancel()
+            all.cancel()
+        }
+        var isPosted = false
+        for await word in words {
+            guard self.farewell?.id == farewell.id else { return }
+            switch word {
+            case .lineLost:
+                guard !isPosted else { continue }
+                isPosted = true
+                disconnect()
+                onEvent?(.lost)
+                Task { [line] in farewell.say.yield(Self.read(await line.send(Farewell.letter, over: link))) }
+            case .refused(let text):
+                self.farewell = nil
+                onEvent?(.unlinkFailed(text))
+                connect()
+                return
+            case .done: return erase()
+            }
+        }
+    }
+
+    private static func read(_ outcome: DirectLine.Outcome) -> Farewell.Word {
+        guard case .reply(let reply) = outcome, reply["ok"]?.bool != true, reply["code"]?.string != "unsupported" else { return .done }
+        return .refused(reply["error"]?.string)
+    }
+
+    func erase() {
+        let ended = farewell
+        farewell = nil
+        ended?.say.finish()
         attempt = nil
         disconnect()
-        erase()
-        onEvent?(.notLinked)
+        eraseSaved()
+        onEvent?(.unlinked)
     }
 
     func rename(pc: String) {
@@ -231,7 +342,7 @@ final class SocketLink: PCLink {
         keep(link)
     }
 
-    private func erase() {
+    private func eraseSaved() {
         saved = nil
         isLoaded = true
         try? vault.save(nil)
@@ -249,6 +360,8 @@ final class SocketLink: PCLink {
     }
 
     private func endSession() {
+        isProved = false
+        farewell?.say.yield(.lineLost)
         outbox?.finish()
         outbox = nil
         if let session { Task { await session.close() } }
@@ -294,7 +407,9 @@ final class SocketLink: PCLink {
                 events: for await event in await session.events() {
                     guard !Task.isCancelled else { return }
                     switch event {
-                    case .link(let event): onEvent?(event)
+                    case .link(let event):
+                        listen(to: event)
+                        onEvent?(event)
                     case .store(let grant):
                         link.channel = grant.channel
                         link.pcSigningKey = grant.pcSigningKey
@@ -306,6 +421,7 @@ final class SocketLink: PCLink {
                         link.channel = nil
                         if code == nil { keep(link) } else { attempt?.link = link }
                     case .ready:
+                        isProved = true
                         wait = timing.firstRetry
                         // Not before: anyone can name an epoch, only the PC has its keys.
                         let isNewEpoch = ticket.channel.epoch > link.highestEpoch
@@ -339,6 +455,16 @@ final class SocketLink: PCLink {
             }
             try? await Task.sleep(for: .seconds(wait * Double.random(in: 0.85...1.15)))
             wait = min(timing.longestRetry, wait * timing.retryGrowth)
+        }
+    }
+
+    private func listen(to event: LinkEvent) {
+        switch event {
+        case .presence(isOnline: false):
+            isProved = false
+            farewell?.say.yield(.lineLost)
+        case .message(let decoded): farewell?.hear(decoded.message)
+        default: break
         }
     }
 
@@ -381,7 +507,7 @@ final class SocketLink: PCLink {
         guard var link = saved else { return }
         let isProven = (try? link.keys.open().keyID).map { denial.removal?.isProof(for: $0, of: link) == true } ?? false
         if isProven {
-            erase()
+            eraseSaved()
         } else {
             link.removal = Refusal.words(denial.reason)
             keep(link)
@@ -429,6 +555,10 @@ final class SocketLink: PCLink {
         case let code? where isLinking && RelayProblem.codeIsOver.contains(code):
             onEvent?(.linking(.expired))
             return true
+        // The phone was too late, and the PC let the new link go. What was kept before it is not meant.
+        case "unlinked" where isLinking:
+            onEvent?(.linking(.expired))
+            return true
         case "waiting-approval":
             onEvent?(isLinking ? .linking(.waitingForPC(words)) : .denied(Refusal(code: .waitingForApproval, text: words)))
             return false
@@ -438,7 +568,7 @@ final class SocketLink: PCLink {
                 return true
             }
             if denial.code == "unlinked" {
-                remove(denial)
+                if let farewell { farewell.say.yield(.done) } else { remove(denial) }
                 return true
             }
             onEvent?(.denied(Refusal(code: .other(denial.code), text: words)))

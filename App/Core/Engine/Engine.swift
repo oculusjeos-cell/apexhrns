@@ -170,6 +170,11 @@ final class Engine {
             } else {
                 store.link.phase = .connecting
             }
+        case .unlinked:
+            forgetPC()
+            store.link.fingerprint = nil
+            store.linking = .scanning
+        case .unlinkFailed(let text): store.actions[.unlink] = .failed(ActionFailure(.refused, message: text))
         case .removed(let refusal, let isProven):
             forgetPC(erasing: isProven)
             store.linking = .scanning

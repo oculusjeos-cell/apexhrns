@@ -124,6 +124,9 @@ struct PushDeskTests {
         let desk = makeDesk(rig, vault)
         desk.setAlertToken(token)
         rig.engine.unlink()
+        // Until the PC let the phone go, everything stays.
+        #expect(vault.content?.keys.isEmpty == false)
+        rig.link.erase()
         #expect(vault.content?.keys.isEmpty == true)
         #expect(vault.content?.alertToken == token)
         withExtendedLifetime(desk) {}

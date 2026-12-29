@@ -20,7 +20,7 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
     case chatSending, chatNotSent, chatQueued, chatStopping, chatLong, chatNotice
     // Sheets
     case plan, helpers, settings, permissionWaiting, compacting, access, toolDetail, newChat, newChatStarting
-    case pcPage, usageMissing, updateReady, updating
+    case pcPage, usageMissing, updateReady, updating, unlinkFailed
 
     var id: String { rawValue }
 
@@ -169,6 +169,9 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
         case .updating:
             store.update = make.update(.updating)
             store.actions[.updatePC] = .sending
+        case .unlinkFailed:
+            make.quiet(store)
+            store.actions[.unlink] = .failed(ActionFailure(.refused))
         }
         return store
     }

@@ -40,7 +40,10 @@ struct PCPage: View {
                 }
                 .listRowBackground(Ink.elev)
                 Section {
-                    ConfirmRow(title: "Unlink this iPhone", question: "Unlink?", verb: "Unlink") { remote.actions.unlink() }
+                    ConfirmRow(
+                        title: "Unlink this iPhone", question: "Unlink?", verb: "Unlink", state: store.state(of: .unlink),
+                        failed: "The PC could not unlink it"
+                    ) { remote.actions.unlink() }
                 }
                 .listRowBackground(Ink.elev)
             }

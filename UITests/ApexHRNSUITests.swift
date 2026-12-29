@@ -219,6 +219,7 @@ final class ApexHRNSUITests: XCTestCase {
         show("17f-pc-light", "homeQuiet", "-route", "pc", light: true)
         show("17g-defaults", "homeQuiet", "-route", "pc") { self.app.buttons["Defaults for new chats"].tap() }
         show("17h-diagnostics", "homeQuiet", "-route", "pc") { self.app.buttons["Diagnostics"].tap() }
+        show("17j-unlink-failed", "unlinkFailed", "-route", "pc") { self.app.swipeUp() }
         show("17i-unlink-asks", "homeQuiet", "-route", "pc") { self.app.buttons["Unlink this iPhone"].tap() }
     }
 

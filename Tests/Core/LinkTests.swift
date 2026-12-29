@@ -33,6 +33,8 @@ private final class Ears {
     var linking: [LinkingState] { events.compactMap { if case .linking(let state) = $0 { state } else { nil } } }
     /// Whether each removal was proven.
     var removals: [Bool] { events.compactMap { if case .removed(_, let isProven) = $0 { isProven } else { nil } } }
+    var unlinks: Int { events.count { if case .unlinked = $0 { true } else { false } } }
+    var failedUnlinks: [String?] { events.compactMap { event -> String?? in if case .unlinkFailed(let text) = event { .some(text) } else { nil } } }
     var clocks: [TimeInterval] { events.compactMap { if case .clockWrong(let seconds) = $0 { seconds } else { nil } } }
 }
 
@@ -44,15 +46,19 @@ struct LinkTests {
     private let vault = MemoryVault()
 
     /// Like the app after a fresh start: only the vault remembers.
-    private func phone() -> SocketLink {
+    /// It waits so long for a goodbye that only an answer ends it, unless told otherwise.
+    private func phone(farewell: Duration = .seconds(60)) -> SocketLink {
         var timing = LinkTiming()
+        timing.farewell = farewell
         timing.firstRetry = 0.02
         timing.longestRetry = 0.05
-        return SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", timing: timing)
+        return SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing)
     }
 
-    private func linked() async throws -> (SocketLink, Ears) {
-        let link = phone()
+    private var line: DirectLine { DirectLine(relay: pc, vault: vault, pause: .zero) }
+
+    private func linked(farewell: Duration = .seconds(60)) async throws -> (SocketLink, Ears) {
+        let link = phone(farewell: farewell)
         let ears = Ears(link)
         link.link(with: try LinkCode(pc.code))
         try #require(await eventually { ears.readies == 1 })
@@ -321,7 +327,7 @@ struct LinkTests {
         pc.denial = ("busy", "Busy")
         var timing = LinkTiming()
         timing.firstRetry = 0.1
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", timing: timing)
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing)
         let ears = Ears(link)
         link.link(with: try LinkCode(pc.code))
         try await Task.sleep(for: .milliseconds(1_000))
@@ -667,7 +673,7 @@ struct LinkTests {
     @Test(arguments: [false, true])
     func aCodeThatRanOutWhileAwayIsOver(isKept: Bool) async throws {
         let clock = Mutex(Date.now)
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", now: { clock.withLock { $0 } })
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", now: { clock.withLock { $0 } })
         let ears = Ears(link)
         if isKept {
             link.link(with: try LinkCode(pc.code))
@@ -710,7 +716,7 @@ struct LinkTests {
         let before = try #require(vault.content)
 
         struct NoKey: Error {}
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", makeKeys: { throw NoKey() })
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", makeKeys: { throw NoKey() })
         let ears = Ears(link)
         link.connect()
         #expect(await eventually { ears.readies == 1 })
@@ -950,13 +956,277 @@ struct LinkTests {
         #expect(vault.content != nil)
     }
 
-    @Test func removingItHereErases() async throws {
-        let (link, _) = try await linked()
-        link.unlink()
+    // MARK: Unlinking here
+
+    private static let letter: JSONValue = ["type": "phone.unlink"]
+
+    private func expectErased(_ link: SocketLink, _ ears: Ears) async {
+        #expect(await eventually { ears.unlinks == 1 })
         #expect(vault.content == nil)
         #expect(!link.isLinked)
         #expect(link.fingerprint == nil)
         #expect(link.removal == nil)
+        // It was this phone's own wish, so nothing says that the PC removed it.
+        #expect(ears.removals.isEmpty)
+        #expect(ears.failedUnlinks.isEmpty)
+        let asked = pc.asked.count
+        link.connect()
+        #expect(pc.asked.count == asked)
+    }
+
+    /// `unsupported` comes from a PC that cannot be asked yet.
+    nonisolated static let goodbyes: [[JSONValue]] = [
+        [["v": 1, "t": "phone.unlink.result", "id": "same", "ok": true]],
+        [["v": 1, "t": "phone.unlink.result", "id": "same", "ok": true], ["t": "deauth", "reason": "unlinked"]],
+        [["t": "deauth", "reason": "unlinked"]],
+        [["v": 1, "t": "protocol.error", "id": "same", "ok": false, "frameType": "phone.unlink", "code": "unsupported", "error": "Unknown."]],
+        [["v": 1, "t": "protocol.error", "ok": false, "frameType": "phone.unlink", "code": "unsupported", "error": "Unknown."]],
+        // Another answer first changes nothing.
+        [["v": 1, "t": "phone.unlink.result", "id": "other", "ok": false, "code": "failed"], ["v": 1, "t": "phone.unlink.result", "id": "same", "ok": true]],
+    ]
+
+    @Test(arguments: goodbyes)
+    func unlinkingOverTheConnection(answers: [JSONValue]) async throws {
+        let (link, ears) = try await linked()
+        pc.farewells = answers
+        link.unlink()
+        // Not before the PC answered, and a second press asks nothing.
+        #expect(vault.content != nil)
+        link.unlink()
+        await expectErased(link, ears)
+        #expect(pc.types == ["phone.unlink"])
+        #expect(pc.last("phone.unlink")?["id"]?.string?.isEmpty == false)
+        #expect(pc.letters.isEmpty)
+    }
+
+    @Test func aPCThatCouldNotUnlinkKeepsEverything() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.farewells = [["v": 1, "t": "phone.unlink.result", "id": "same", "ok": false, "code": "failed", "error": "Disk full."]]
+        link.unlink()
+        #expect(await eventually { ears.failedUnlinks == ["Disk full."] })
+        #expect(vault.content == before)
+        #expect(link.isLinked)
+        // The connection goes on.
+        link.send(["t": "after", "id": "1"])
+        #expect(await eventually { pc.types == ["phone.unlink", "after"] })
+        #expect(pc.connections == 1)
+        // The own unlink is over, so the relay's word counts as little as before.
+        pc.plain(["t": "deauth", "reason": "unlinked"])
+        #expect(await eventually { ears.removals == [false] })
+        #expect(vault.content?.keys == before.keys)
+        #expect(ears.unlinks == 0)
+        #expect(pc.letters.isEmpty)
+    }
+
+    @Test func askingAgainAfterANoWorks() async throws {
+        let (link, ears) = try await linked()
+        pc.farewells = [["v": 1, "t": "phone.unlink.result", "id": "same", "ok": false, "code": "failed"]]
+        link.unlink()
+        #expect(await eventually { ears.failedUnlinks == [nil] })
+        pc.farewells = Self.goodbyes[0]
+        link.unlink()
+        #expect(await eventually { ears.unlinks == 1 })
+        #expect(vault.content == nil)
+    }
+
+    nonisolated static let letterAnswers: [ScriptedPC.LetterAnswer] = [
+        .sealed(["ok": true]), .sealed(["ok": false, "code": "unsupported", "error": "Unknown."]), .relay("unlinked"),
+        // Nobody answers: the PC is off, or the phone has no network.
+        .relay("not-delivered"), .relay("no-answer"), .relay("failed"), .problem(.offline), .problem(.network),
+    ]
+
+    @Test(arguments: letterAnswers.indices)
+    func unlinkingWithoutAConnection(index: Int) async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        let link = phone(), ears = Ears(link)
+        pc.letterAnswer = Self.letterAnswers[index]
+        link.unlink()
+        await expectErased(link, ears)
+        #expect(pc.letters.allSatisfy { $0.payload == Self.letter })
+        if case .problem = pc.letterAnswer {} else { #expect(!pc.letters.isEmpty) }
+        #expect(!pc.types.contains("phone.unlink"))
+    }
+
+    @Test func aNoWithoutAConnectionKeepsEverything() async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        let before = try #require(vault.content)
+        let link = phone(), ears = Ears(link)
+        pc.letterAnswer = .sealed(["ok": false, "code": "failed", "error": "Disk full."])
+        link.unlink()
+        #expect(await eventually { ears.failedUnlinks == ["Disk full."] })
+        #expect(vault.content?.keys == before.keys)
+        #expect(link.isLinked)
+        #expect(ears.unlinks == 0)
+        // And it connects as before.
+        #expect(await eventually { ears.readies == 1 })
+        link.disconnect()
+    }
+
+    /// The connection ends in the middle of it: by itself, because the PC went away, or because the app did.
+    @Test(arguments: ["drop", "presence", "background"])
+    func aConnectionThatEndsHandsItOver(end: String) async throws {
+        let (link, ears) = try await linked()
+        pc.letterAnswer = .relay("unlinked")
+        link.unlink()
+        #expect(await eventually { pc.types == ["phone.unlink"] })
+        switch end {
+        case "drop": pc.drop(code: 4401, reason: "unlinked")
+        case "presence": pc.plain(["t": "presence", "desktop": "offline"])
+        default: link.disconnect(saying: ["t": "app.state", "id": "1", "active": false])
+        }
+        await expectErased(link, ears)
+        #expect(pc.letters.map(\.payload) == [Self.letter])
+    }
+
+    /// Nobody answers at all. The person is not held up by that.
+    @Test func aSilentPCHoldsNobodyUp() async throws {
+        let (link, ears) = try await linked(farewell: .milliseconds(400))
+        pc.letterAnswer = .silence(.seconds(5))
+        let start = Date.now
+        link.unlink()
+        await expectErased(link, ears)
+        #expect(Date.now.timeIntervalSince(start) < 5)
+        #expect(pc.types == ["phone.unlink"])
+        #expect(pc.letters.count == 1)
+    }
+
+    /// The person scans a new code while the old PC has not answered.
+    @Test func aNewCodeEndsTheWait() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        link.unlink()
+        link.link(with: try LinkCode(pc.code))
+        #expect(ears.unlinks == 1)
+        #expect(await eventually { ears.readies == 2 })
+        #expect(ears.linked == [false, false])
+        #expect(vault.content?.keys != before.keys)
+        // A late answer means the old link.
+        pc.plain(["v": 1, "t": "phone.unlink.result", "id": "late", "ok": true])
+        pc.say(["v": 1, "t": "phone.unlink.result", "id": "late", "ok": true])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(ears.unlinks == 1)
+        #expect(link.isLinked)
+        link.disconnect()
+    }
+
+    /// A phone that was removed without proof tells nobody and erases what it kept.
+    @Test func aRemovedPhoneOnlyErases() async throws {
+        let (link, ears) = try await linked()
+        pc.plain(["t": "deauth", "reason": "unlinked"])
+        #expect(await eventually { ears.removals == [false] })
+        #expect(vault.content != nil)
+        link.unlink()
+        #expect(ears.unlinks == 1)
+        #expect(vault.content == nil)
+        #expect(pc.letters.isEmpty)
+        #expect(!pc.types.contains("phone.unlink"))
+    }
+
+    @Test func aLinkThatCannotBeReadIsNotErased() async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        let before = try #require(vault.content), writes = vault.writes
+        vault.lock(true)
+        let link = phone(), ears = Ears(link)
+        link.unlink()
+        #expect(ears.failedUnlinks == [Refusal.unreadable.text])
+        #expect(ears.unlinks == 0)
+        #expect(vault.content == before)
+        #expect(vault.writes == writes)
+        #expect(pc.letters.isEmpty)
+    }
+
+    // MARK: Giving up a link the PC already took
+
+    private static let otherPC = SavedLink(
+        fingerprint: "another", relay: URL(string: "https://relay.invalid")!, bridgeID: String(repeating: "cd", count: 32), keys: SoftwareKeys().saved
+    )
+
+    /// The PC gave its grant and took the proof, and nothing sealed came from it yet.
+    private func granted(_ link: SocketLink, _ ears: Ears) async throws {
+        pc.greets = false
+        let greetings = pc.greetings.count
+        link.link(with: try LinkCode(pc.code))
+        try #require(await eventually { pc.greetings.count == greetings + 1 })
+        // It comes behind the grant, so the grant is known once this is.
+        pc.plain(["t": "marker"])
+        try #require(await eventually { ears.events.contains { if case .ignored("plain.marker") = $0 { true } else { false } } })
+        #expect(link.isLinking)
+    }
+
+    @Test(arguments: [false, true])
+    func givingUpAfterTheGrantTellsThePC(hasOther: Bool) async throws {
+        if hasOther { try vault.save(Self.otherPC) }
+        let link = phone(), ears = Ears(link)
+        pc.letterAnswer = .sealed(["ok": true])
+        try await granted(link, ears)
+        // The other PC is not this one, so it stays silent.
+        pc.isOnline = false
+        link.cancelLinking()
+        #expect(!link.isLinking)
+        #expect(link.isLinked == hasOther)
+        #expect(vault.content == (hasOther ? Self.otherPC : nil))
+        #expect(ears.linking.last == .scanning)
+        #expect(await eventually { pc.letters.count == 1 })
+        #expect(pc.letters.first?.payload == Self.letter)
+        // From the new key, never the kept one.
+        #expect(pc.letters.first.map { "dk." + $0.phone } == pc.clients.first)
+        #expect(vault.content?.keys == (hasOther ? Self.otherPC.keys : nil))
+        #expect(ears.unlinks == 0 && ears.removals.isEmpty && ears.failedUnlinks.isEmpty)
+        link.disconnect()
+    }
+
+    /// The same PC again uses the same key, and an unlink with it would end the kept link.
+    @Test func givingUpARelinkOnlyCloses() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.letterAnswer = .sealed(["ok": true])
+        try await granted(link, ears)
+        pc.greets = true
+        link.cancelLinking()
+        #expect(vault.content == before)
+        #expect(await eventually { ears.readies == 2 })
+        #expect(pc.letters.isEmpty)
+        #expect(!pc.types.contains("phone.unlink"))
+        #expect(link.isLinked)
+        link.disconnect()
+    }
+
+    @Test func givingUpBeforeTheGrantTellsNobody() async throws {
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        pc.letterAnswer = .sealed(["ok": true])
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        link.cancelLinking()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(pc.letters.isEmpty)
+        #expect(pc.messages.isEmpty)
+        #expect(ears.unlinks == 0)
+    }
+
+    /// The phone was too late and the PC let the new link go. The relay's bare word ends that attempt and nothing else.
+    @Test(arguments: [false, true])
+    func aLinkThatCameTooLateNeedsANewCode(isKept: Bool) async throws {
+        if isKept {
+            let (first, _) = try await linked()
+            first.disconnect()
+        }
+        let link = phone(), ears = Ears(link)
+        let before = vault.content
+        try await granted(link, ears)
+        pc.greets = true
+        pc.plain(["t": "deauth", "reason": "unlinked"])
+        #expect(await eventually { ears.linking.last == .expired })
+        #expect(!link.isLinking)
+        #expect(link.isLinked == isKept)
+        #expect(vault.content == before)
+        #expect(ears.removals.isEmpty)
+        #expect(ears.unlinks == 0)
+        #expect(pc.letters.isEmpty)
+        link.disconnect()
     }
 }
 
@@ -1156,11 +1426,7 @@ struct QuickAnswerTests {
 
     /// What the PC sends back for this request.
     static func reply(_ json: JSONValue, pc: SoftwareKeys, phone: Data, _ fields: [String: JSONValue]) throws -> JSONValue {
-        func bytes(_ key: String) -> Data { json[key]?.string.flatMap { Data(base64URL: $0) } ?? Data() }
-        let request = OneShotRequest(
-            bridgeID: json["bridgeId"]?.string ?? "", keyID: json["phoneKeyId"]?.string ?? "", messageID: json["messageId"]?.string ?? "",
-            timestamp: json["ts"]?.int ?? 0, salt: bytes("salt"), iv: bytes("iv"), ciphertext: bytes("ciphertext"), tag: bytes("tag"), signature: bytes("signature")
-        )
+        let request = OneShotRequest(reading: json)
         let body = JSONValue.object(fields.merging(["messageId": .string(request.messageID)]) { $1 })
         let key = OneShotRequest.key(shared: try pc.sharedSecret(with: phone), salt: request.salt, sender: .pc)
         let box = try AES.GCM.seal(body.data, using: key, authenticating: request.associatedData(from: .pc))

@@ -11,6 +11,8 @@ struct DirectLine: Sendable {
         /// It left, and the PC's own reply did not come back. Whatever the relay says, it may have arrived.
         /// `clockHint` when the relay blamed the phone's clock: worth a look, and no proof of anything.
         case notConfirmed(clockHint: Bool)
+        /// The relay does not know this phone any more. Its word, not the PC's.
+        case unlinked
         case notLinked
     }
 
@@ -24,7 +26,13 @@ struct DirectLine: Sendable {
         let saved: SavedLink?
         // Before the first unlock the keys cannot be read, and nothing is sent.
         do { saved = try vault.load() } catch { return .notDelivered }
-        guard let saved, saved.removal == nil, let channel = saved.channel else { return .notLinked }
+        guard let saved, saved.removal == nil else { return .notLinked }
+        return await send(payload, over: saved)
+    }
+
+    /// Over a link that may not be the kept one.
+    func send(_ payload: JSONValue, over saved: SavedLink) async -> Outcome {
+        guard let channel = saved.channel else { return .notLinked }
         guard let keys = try? saved.keys.open() else { return .notDelivered }
         // Only the phone's own clock is signed. The relay's would let it date an answer ahead and hand it in later.
         guard let request = try? OneShotRequest(payload, bridgeID: saved.bridgeID, keys: keys, desktopExchangeKey: channel.desktopExchangeKey, now: now().milliseconds)
@@ -43,6 +51,7 @@ struct DirectLine: Sendable {
             if let reply = answer["reply"], let opened = request.open(reply: reply, keys: keys, desktopExchangeKey: channel.desktopExchangeKey) {
                 return .reply(opened)
             }
+            if answer["code"]?.string == "unlinked" { return .unlinked }
             if answer["code"]?.string == "clock" { clockHint = true }
             guard ["no-answer", "message-reused"].contains(answer["code"]?.string ?? "no-answer") else { break }
         }
@@ -86,6 +95,7 @@ struct QuickAnswer: Sendable {
         case .reply(let reply): Self.read(reply)
         case .notDelivered: .notDelivered
         case .notConfirmed(let clockHint): .notConfirmed(clockHint: clockHint)
+        case .unlinked: .notConfirmed()
         case .notLinked: .notLinked
         }
     }

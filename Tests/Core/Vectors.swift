@@ -6,7 +6,7 @@ import Testing
 /// The desktop's own test vectors, read from `Tests/Vectors`. Never a skipped test: a missing file,
 /// a missing field or a version this code does not know is a failure.
 struct Vectors {
-    static let knownVersion: Int64 = 4
+    static let knownVersion: Int64 = 5
 
     enum Problem: Error, Equatable {
         case fileMissing(String), unknownVersion(Int64?), fieldMissing(String), badBytes(String)
