@@ -55,13 +55,24 @@ struct AlertText: Equatable, Sendable {
     /// the texts as the PC sent them, before anything is cut or trimmed: one that passes here also shows as it is.
     /// `title` is nil when the PC sent something that is no text, `parts` is what `shown` was put together from.
     static func isWhole(title: String?, shown: String, parts: [String]) -> Bool {
-        guard let title, !shown.isEmpty, shown.unicodeScalars.count <= bodyLimit, shown.isPlainlyReadable(), title.isPlainlyReadable(upTo: 80, lines: 1) else { return false }
+        guard let title, isPlainLine(title), !shown.isEmpty, shown.unicodeScalars.count <= bodyLimit, shown.isPlainlyReadable() else { return false }
         // A long gap can push the rest out of sight.
-        guard gap(in: shown) < 16, gap(in: title) < 8 else { return false }
+        guard gap(in: shown) < 16 else { return false }
         // A line break in one of several parts could pass for the next part.
         guard parts.count <= 1 || !parts.contains(where: { $0.unicodeScalars.contains("\n") }) else { return false }
         // iOS treats percent signs in notifications in its own way, so what shows may not be what was asked.
-        return !title.unicodeScalars.contains("%") && !shown.unicodeScalars.contains("%")
+        return !shown.unicodeScalars.contains("%")
+    }
+
+    /// The same for something that has one line of its own: the title, and the name of the chat.
+    private static func isPlainLine(_ text: String) -> Bool {
+        text.isPlainlyReadable(upTo: 80, lines: 1) && gap(in: text) < 8 && !text.unicodeScalars.contains("%")
+    }
+
+    /// A chat without a name hides nothing. A name that shows differently from how it was sent does.
+    private static func isChatPlain(_ content: JSONValue) -> Bool {
+        let name = content["sessionTitle"] ?? .null
+        return name == .null || name.string.map(isPlainLine) == true
     }
 
     /// The most spaces in a row.
@@ -99,7 +110,7 @@ struct AlertText: Equatable, Sendable {
 
         // One missing word and there is no Allow.
         let hasArrived = content["complete"]?.bool == true && content["shownInFull"]?.bool == true && content["fields"]?.array != nil && named.count == fields.count
-        let isWhole = hasArrived && Self.isWhole(title: title.sent, shown: shown, parts: parts)
+        let isWhole = hasArrived && Self.isChatPlain(content) && Self.isWhole(title: title.sent, shown: shown, parts: parts)
         let digest = content["digest"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let hasApp = (content["app"] ?? .null) != .null
         let isLasting = content["lasting"]?.bool != false
@@ -134,7 +145,7 @@ struct AlertText: Equatable, Sendable {
         let parts: [String] = [message] + (choices ?? [])
         let shown = parts.enumerated().map { $0.offset == 0 ? $0.element : "\u{2022} " + $0.element }.joined(separator: "\n")
         let hasArrived = content["shownInFull"]?.bool == true && digest != nil && !message.isEmpty && choices != nil
-        let isWhole = hasArrived && Self.isWhole(title: title.sent, shown: shown, parts: parts)
+        let isWhole = hasArrived && Self.isChatPlain(content) && Self.isWhole(title: title.sent, shown: shown, parts: parts)
         let end: JSONValue? = content["deadline"].plausibleTime.map { JSONValue.double(Double($0) / 1_000) }
         let mark: JSONValue? = isWhole ? digest.map { JSONValue.string($0) } : nil
         self.init(

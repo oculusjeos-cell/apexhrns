@@ -254,6 +254,7 @@ struct AlertTextTests {
         ["title": "Run\u{0}"], ["title": many("a", 81)], ["title": far("Run", "and more")], ["title": 5], ["title": "  "],
         ["title": far("Run", "and more", by: 60)], ["title": "", "toolName": far("Bash", "x")],
         ["fields": [["name": "command", "value": far("ls", "x")]]], ["fields": [], "effect": far("Runs it", "x")], ["fields": [], "effect": ""],
+        ["sessionTitle": 5], ["sessionTitle": far("shop", "x")], ["sessionTitle": many("a", 81)], ["sessionTitle": "50%"], ["sessionTitle": "a\u{200b}b"],
     ] as [[String: JSONValue?]])
     func anyDoubtTakesTheYesAway(changes: [String: JSONValue?]) throws {
         #expect(try approval(changes).category == .limited)
@@ -305,6 +306,7 @@ struct AlertTextTests {
     /// Each of these alone means that not all of it was read.
     @Test(arguments: [
         ["shownInFull": false], ["shownInFull": "true"], ["shownInFull": nil], ["digest": nil], ["digest": ""], ["message": nil], ["message": ""],
+        ["sessionTitle": 5], ["sessionTitle": far("shop", "x")], ["sessionTitle": many("a", 81)],
         ["message": "100%"], ["message": "Pick %\u{301}s"], ["message": "Pick\u{200b}"], ["message": many("a", 1_001)],
         ["message": "Pick\n\u{2022} Green"], ["message": far("Pick", "x")], ["title": far("Which", "x")], ["title": "  "],
         ["options": ["Red", far("Blue", "x")]], ["title": "Use 100%"], ["title": 5], ["title": many("a", 81)], ["title": "A\u{3164}"],
@@ -396,6 +398,7 @@ struct AlertTextTests {
         // None at all hides nothing.
         #expect(try question(["title": nil]).info["shownInFull"] == true)
         #expect(try approval(["title": nil]).category == .full)
+        for name in [nil, .null, "", "shop"] as [JSONValue?] { #expect(try approval(["sessionTitle": name]).category == .full) }
     }
 
     // MARK: What the extension hands on, and what the app takes from it

@@ -41,8 +41,8 @@ struct OneShotRequest: Equatable, Sendable {
         )
         let key = Self.key(shared: try keys.sharedSecret(with: desktopExchangeKey), salt: salt, sender: .phone)
         let box = try AES.GCM.seal(payload.data, using: key, nonce: AES.GCM.Nonce(data: iv), authenticating: associatedData(from: .phone))
-        ciphertext = box.ciphertext
-        tag = box.tag
+        ciphertext = Data(box.ciphertext)
+        tag = Data(box.tag)
         signature = try keys.sign(signedBytes)
     }
 
