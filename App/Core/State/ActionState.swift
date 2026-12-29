@@ -26,6 +26,8 @@ struct ActionFailure: Equatable, Hashable, Codable, Sendable {
         case refused
         /// What waits on the PC is not what the person read.
         case changed
+        /// It needs Face ID or the passcode first. Nothing left the phone.
+        case needsUnlock
         /// It no longer waits: answered elsewhere, stopped or timed out.
         case gone
     }

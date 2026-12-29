@@ -34,6 +34,16 @@ targets:
     sources:
       - path: ApexHRNSNotify
         excludes: [Info.plist, ApexHRNSNotify.entitlements]
+      # Only what opens a notification. Nothing here can reach the PC or the keys of the link.
+      - path: App/Core/Link/Keychain.swift
+      - path: App/Core/Push/AlertDelivery.swift
+      - path: App/Core/Push/AlertText.swift
+      - path: App/Core/Push/NotifySetup.swift
+      - path: App/Core/Push/PushSeal.swift
+      - path: App/Core/Push/VerifiedAlert.swift
+      - path: App/Core/Wire/Bytes.swift
+      - path: App/Core/Wire/JSONValue.swift
+      - path: App/Core/Wire/PlainText.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.apexhrns.app.notify

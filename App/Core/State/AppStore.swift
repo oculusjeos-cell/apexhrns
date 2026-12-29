@@ -10,10 +10,14 @@ final class AppStore {
 
     var link: LinkState = .notLinked
     var linking: LinkingState = .scanning
+    /// Set while a code from another PC waits for the person's choice.
+    var replacement: LinkReplacement?
     var chats: [Chat] = []
     var approvals: [Approval] = []
     /// Waiting requests the PC had no room to send, or that this version could not read. Answer them on the PC.
     var moreApprovals = 0
+    /// Whether the PC can reach this phone with notifications.
+    var reach = AlertReach()
     var questions: [Question] = []
     var capabilities = Capabilities()
     /// Nil until the PC reports it, here and below.
@@ -47,6 +51,36 @@ final class AppStore {
     private var transcripts: [Chat.ID: Transcript] = [:]
 
     init() {}
+
+    /// Back to an app that has never met a PC.
+    func forgetPC() {
+        link = .notLinked
+        replacement = nil
+        chats = []
+        approvals = []
+        moreApprovals = 0
+        reach = AlertReach()
+        questions = []
+        capabilities = Capabilities()
+        usage = nil
+        providers = nil
+        update = nil
+        permissions = [:]
+        access = [:]
+        folders = [:]
+        notices = []
+        actions = [:]
+        createdChats = [:]
+        queues = [:]
+        drafts = [:]
+        spots = [:]
+        newChatDefaults = NewChatDefaults()
+        openChat = nil
+        seen = [:]
+        seenBaseline = nil
+        markedUnread = []
+        transcripts = [:]
+    }
 
     // MARK: Reading
 
@@ -126,20 +160,17 @@ final class AppStore {
 
     var summary: HomeSummary {
         let waiting = waitingDeadlines
-        let hasLoneAsk = approvals.contains { $0.isOpen && chat($0.chatID) == nil }
-            || questions.contains { $0.isOpen && chat($0.chatID) == nil }
         var summary = HomeSummary()
+        summary.needYou = approvals.count(where: \.isOpen) + questions.count(where: \.isOpen) + max(0, moreApprovals)
         for chat in chats {
             summary.helpers += chat.runningHelpers
-            if waiting[chat.id] != nil {
-                summary.needYou += 1
-            } else if chat.isWorking {
+            if waiting[chat.id] != nil { continue }
+            if chat.isStreaming {
                 summary.working += 1
             } else if chat.failure == nil, isUnread(chat) {
                 summary.ready += 1
             }
         }
-        if hasLoneAsk || (moreApprovals > 0 && summary.needYou == 0) { summary.needYou += 1 }
         return summary
     }
 

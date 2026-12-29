@@ -5,8 +5,14 @@ import Foundation
 @MainActor
 protocol AppActions: AnyObject {
     // Linking
-    /// The text of a scanned code. Progress is in `store.linking`.
+    /// The text of a scanned code, and the person's yes to it: the PC takes a code only once, and nothing is sent before
+    /// this call. For one from outside the app, show the name and `shortCode` of `LinkCode(_:)` and ask first.
+    /// Progress is in `store.linking`. The same PC links again without asking;
+    /// another one sets `store.replacement` and waits.
     func link(with code: String)
+    /// Leaves the current PC for the one whose code was scanned.
+    func confirmReplace()
+    func cancelReplace()
     func unlink()
 
     // Being on screen
@@ -35,7 +41,7 @@ protocol AppActions: AnyObject {
     // The running turn
     /// `.stop`
     func stop(_ chat: Chat.ID)
-    /// `.stopAfterStep`. Confirmed means the PC will stop; the turn itself ends later.
+    /// `.stopAfterStep`. Confirmed means armed: it stays so until the turn ends, and only `stop` is left.
     func stopAfterStep(_ chat: Chat.ID)
     /// `.retryTurn`
     func retryTurn(_ chat: Chat.ID)
@@ -48,14 +54,17 @@ protocol AppActions: AnyObject {
 
     // Waiting for the person. State is in the approval's and the question's `phase`.
     /// Pass the approval that was on screen: if the PC now has another input, nothing is allowed.
-    /// Ask for Face ID before calling this with an allow.
-    func answer(_ approval: Approval, _ decision: Approval.Decision)
-    func answer(_ question: Question.ID, _ answer: Answer)
+    /// `unlock` is needed when `approval.needsUnlock(for:)` or `question.needsUnlock(for:in:)` says so. Without
+    /// it nothing is sent, and the phase says `.needsUnlock`.
+    func answer(_ approval: Approval, _ decision: Approval.Decision, unlock: UnlockProof?)
+    func answer(_ question: Question.ID, _ answer: Answer, unlock: UnlockProof?)
     func setAside(_ question: Question.ID, _ isSetAside: Bool)
 
     // New chats
     /// `.newChat(chat.id)`. The new chat's ID arrives in `store.createdChats`.
     func start(_ chat: NewChat)
+    /// What the next new chat starts from. Starting one sets it too.
+    func setNewChatDefaults(_ defaults: NewChatDefaults)
     /// `.openShortcut(shortcut.kind)`
     func open(_ shortcut: Capabilities.Shortcut)
     /// `.listFolder(path)`. Pass "" for the top. The result is in `store.folders[path]`.
@@ -66,9 +75,11 @@ protocol AppActions: AnyObject {
     func setEffort(_ effort: String, for chat: Chat.ID)
     func setFast(_ isOn: Bool, for chat: Chat.ID)
     func loadPermission(_ chat: Chat.ID)
-    func setPermission(_ mode: String, for chat: Chat.ID)
+    /// `unlock` is needed when the chat's `permission.needsUnlock(toSwitchTo:)` says so.
+    func setPermission(_ mode: String, for chat: Chat.ID, unlock: UnlockProof?)
     func loadAccess(_ chat: Chat.ID)
-    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID)
+    /// `unlock` is needed to turn something on.
+    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID, unlock: UnlockProof?)
     func compact(_ chat: Chat.ID)
     func clear(_ chat: Chat.ID)
     func rename(_ chat: Chat.ID, to title: String)
@@ -88,4 +99,5 @@ protocol AppActions: AnyObject {
     func checkUpdate()
     func updatePC()
     func dismiss(_ notice: Notice.ID)
+    func clearDiagnostics()
 }

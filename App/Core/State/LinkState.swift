@@ -26,6 +26,15 @@ struct LinkState: Equatable, Sendable {
     var apexVersion: String?
     /// When the PC itself was last heard. The relay answering does not count.
     var lastHeard: Date?
+    /// Set with `.notLinked` when this phone was removed on the PC, so the scanner can say why it is there.
+    /// It stays after a restart until a code is scanned or `unlink` is called, which erases what is left.
+    var removal: Refusal?
+
+    /// The identity of the PC whose link this phone keeps, also one it was removed from without proof.
+    /// Compare it with `LinkCode.fingerprint` of a scanned or opened code. Nil means no PC at all.
+    var fingerprint: String?
+    /// The same as `LinkCode.shortCode`, for the linked PC.
+    var shortCode: String? { fingerprint.flatMap(Pairing.shortCode(of:)) }
 
     static let notLinked = LinkState(phase: .notLinked)
     var isLive: Bool { phase == .live }
@@ -48,6 +57,13 @@ struct Refusal: Equatable, Sendable {
     var code: Code
     /// The PC's own sentence, shown as it is.
     var text: String
+}
+
+/// A code from another PC was scanned while this phone has one. Nothing happens until the person
+/// chooses: `confirmReplace` or `cancelReplace`.
+struct LinkReplacement: Equatable, Sendable {
+    /// The PC that would be left.
+    var currentPC: String?
 }
 
 enum UpdateSide: Equatable, Sendable {

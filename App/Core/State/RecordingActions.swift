@@ -4,12 +4,17 @@ import Foundation
 @MainActor
 final class RecordingActions: AppActions {
     private(set) var calls: [String] = []
+    /// How many calls brought an `UnlockProof`.
+    private(set) var proofs = 0
 
     init() {}
 
     private func note(_ parts: String...) { calls.append(parts.joined(separator: " ")) }
+    private func count(_ unlock: UnlockProof?) { if unlock != nil { proofs += 1 } }
 
     func link(with code: String) { note("link") }
+    func confirmReplace() { note("confirmReplace") }
+    func cancelReplace() { note("cancelReplace") }
     func unlink() { note("unlink") }
     func didBecomeActive() { note("active") }
     func didEnterBackground() { note("background") }
@@ -34,13 +39,17 @@ final class RecordingActions: AppActions {
     func regenerate(_ entry: Entry.ID, in chat: Chat.ID) { note("regenerate", chat, entry) }
     func edit(_ entry: Entry.ID, text: String, in chat: Chat.ID) { note("edit", chat, entry, text) }
     func loadDetail(of step: ToolStep.ID, in chat: Chat.ID) { note("loadDetail", chat, step) }
-    func answer(_ approval: Approval, _ decision: Approval.Decision) {
+    func answer(_ approval: Approval, _ decision: Approval.Decision, unlock: UnlockProof?) {
+        count(unlock)
         switch decision {
         case .allow(let scope): note("allow", scope.rawValue, approval.id)
         case .deny: note("deny", approval.id)
         }
     }
-    func answer(_ question: Question.ID, _ answer: Answer) { note("answer", question) }
+    func answer(_ question: Question.ID, _ answer: Answer, unlock: UnlockProof?) {
+        count(unlock)
+        note("answer", question)
+    }
     func setAside(_ question: Question.ID, _ isSetAside: Bool) { note("setAside", question, "\(isSetAside)") }
     func start(_ chat: NewChat) { note("start", chat.id) }
     func open(_ shortcut: Capabilities.Shortcut) { note("open", shortcut.kind) }
@@ -49,9 +58,15 @@ final class RecordingActions: AppActions {
     func setEffort(_ effort: String, for chat: Chat.ID) { note("setEffort", chat, effort) }
     func setFast(_ isOn: Bool, for chat: Chat.ID) { note("setFast", chat, "\(isOn)") }
     func loadPermission(_ chat: Chat.ID) { note("loadPermission", chat) }
-    func setPermission(_ mode: String, for chat: Chat.ID) { note("setPermission", chat, mode) }
+    func setPermission(_ mode: String, for chat: Chat.ID, unlock: UnlockProof?) {
+        count(unlock)
+        note("setPermission", chat, mode)
+    }
     func loadAccess(_ chat: Chat.ID) { note("loadAccess", chat) }
-    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID) { note("setAccess", chat, item.kind, item.id, "\(isOn)") }
+    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID, unlock: UnlockProof?) {
+        count(unlock)
+        note("setAccess", chat, item.kind, item.id, "\(isOn)")
+    }
     func compact(_ chat: Chat.ID) { note("compact", chat) }
     func clear(_ chat: Chat.ID) { note("clear", chat) }
     func rename(_ chat: Chat.ID, to title: String) { note("rename", chat, title) }
@@ -66,4 +81,6 @@ final class RecordingActions: AppActions {
     func checkUpdate() { note("checkUpdate") }
     func updatePC() { note("updatePC") }
     func dismiss(_ notice: Notice.ID) { note("dismiss", "\(notice)") }
+    func setNewChatDefaults(_ defaults: NewChatDefaults) { note("setNewChatDefaults") }
+    func clearDiagnostics() { note("clearDiagnostics") }
 }
