@@ -47,3 +47,16 @@ func fnv1a32(_ text: String) -> String {
     let hex = String(hash, radix: 16)
     return String(repeating: "0", count: 8 - hex.count) + hex
 }
+
+extension JSONValue? {
+    /// Milliseconds since 1970, from someone who is not trusted. A time outside the years 2020 to 2100 is
+    /// none, so no sum with it can overflow.
+    var plausibleTime: Int64? {
+        self?.int.flatMap { (1_577_836_800_000...4_102_444_800_000).contains($0) ? $0 : nil }
+    }
+}
+
+extension Date {
+    var milliseconds: Int64 { Int64((timeIntervalSince1970 * 1_000).rounded()) }
+    init(milliseconds: Int64) { self.init(timeIntervalSince1970: Double(milliseconds) / 1_000) }
+}

@@ -16,6 +16,24 @@ struct Keychain: Sendable {
         return query
     }
 
+    /// The group the app shares with its notification extension. Its name starts with the team's ID, which
+    /// only the phone knows, so it is read off an item in the app's own group.
+    static func sharedGroup() throws -> String {
+        let own = "com.apexhrns.app", shared = "com.apexhrns.shared"
+        var query = Keychain(service: own).query("group")
+        query[kSecReturnAttributes] = true
+        var result: CFTypeRef?
+        var status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            query[kSecValueData] = Data()
+            query[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(query as CFDictionary, &result)
+        }
+        guard status == errSecSuccess, let group = (result as? [String: Any])?[kSecAttrAccessGroup as String] as? String, group.hasSuffix(own)
+        else { throw Failure(status: status == errSecSuccess ? errSecMissingEntitlement : status) }
+        return String(group.dropLast(own.count)) + shared
+    }
+
     /// Nil only when there is no such item. Any other trouble throws: "cannot read" is never "empty".
     func read(_ account: String) throws -> Data? {
         var query = self.query(account)

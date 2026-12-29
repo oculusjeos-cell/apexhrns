@@ -107,7 +107,7 @@ private extension Inbound {
                 modes: f.list("modes") { mode, _ in
                     Permission.Mode(
                         id: try mode.needID("id"), label: try mode.needString("label"), detail: mode.string("description") ?? "",
-                        confirmsOnPC: mode.bool("confirmOnDesktop") ?? false
+                        confirmsOnPC: mode.bool("confirmOnDesktop") ?? false, rank: mode.int("rank")
                     )
                 } ?? [],
                 code: f.id("code"), error: f.string("error")
@@ -155,6 +155,14 @@ private extension Inbound {
              "session.compact.result", "session.clear.result", "session.stop.result", "session.capability.result",
              "worker.action.result", "approval.answer.result", "ask.answer.result", "provider.signin.result":
             self = .reply(try Reply(type, f))
+        case "push.state": self = .reach(id: nil, alerts: .init(try f.needString("alert")), cards: .init(try f.needString("start")))
+        case "push.register.result":
+            let isOn = try f.needBool("ok")
+            let refusal = AlertReach.State.refused(code: f.id("code") ?? "failed", text: f.string("error"))
+            self = .reach(id: f.id("id"), alerts: isOn ? (f.bool("alerts") == true ? .on : .off) : refusal, cards: nil)
+        case "push.unregister.result":
+            let isOff = try f.needBool("ok")
+            self = .reach(id: f.id("id"), alerts: isOff ? .off : nil, cards: isOff ? .off : nil)
         default:
             return nil
         }
@@ -399,6 +407,16 @@ private extension PlanItem {
         default: throw f.bad("status")
         }
         self.init(id: index, text: try f.needString("content"), status: status)
+    }
+}
+
+private extension AlertReach.State {
+    init(_ word: String) {
+        self = switch word {
+        case "on": .on
+        case "none": .off
+        default: .refused(code: String(word.prefix(40)), text: nil)
+        }
     }
 }
 

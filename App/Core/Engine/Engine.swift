@@ -66,6 +66,8 @@ final class Engine {
     var recentRefusals: [(type: String, chat: Chat.ID?, at: Date)] = []
     /// A scanned code of another PC, until the person decides.
     var otherPC: LinkCode?
+    /// Tells the PC where to send notifications.
+    var push: PushDesk?
     private var noticeCount = 0
     private var isRestored = false
     private var ticker: Task<Void, Never>?
@@ -212,6 +214,9 @@ final class Engine {
             pending[index].deadline = now().addingTimeInterval(pending[index].patience)
             pending[index].messages.forEach(link.send)
         }
+        // Off screen the app has no connection, so this is always true. The PC notices the end by itself.
+        link.send(message("app.state", id: newID(), ["active": true]))
+        push?.register()
     }
 
     func requestList() {
@@ -478,7 +483,10 @@ final class Engine {
         bootID = nil
         mismatch = nil
         isReady = false
-        if erasing { cache.removeAll() }
+        if erasing {
+            cache.removeAll()
+            push?.forgetPC()
+        }
         store.forgetPC()
     }
 }

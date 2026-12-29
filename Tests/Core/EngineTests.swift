@@ -79,7 +79,7 @@ struct EngineConnectionTests {
         rig.engine.didBecomeActive()
         #expect(rig.link.connects == 1)
         rig.link.onEvent?(.ready)
-        #expect(rig.link.types == ["sessions.list"])
+        #expect(rig.link.types == ["sessions.list", "app.state"])
         #expect(rig.store.link.phase == .connecting)
         rig.list([])
         #expect(rig.store.link.phase == .live)
@@ -101,7 +101,7 @@ struct EngineConnectionTests {
         rig.open("c1", [["id": "u1", "role": "user", "content": "old", "ts": 1]])
         rig.link.onEvent?(.lost)
         rig.link.onEvent?(.ready)
-        #expect(rig.link.types == ["sessions.list", "session.open"])
+        #expect(rig.link.types == ["sessions.list", "session.open", "app.state"])
         // Still on screen until the new one is here.
         #expect(rig.entries.map(\.text) == ["old"])
         // Numbers start over with the connection.
@@ -606,7 +606,7 @@ struct EngineSendingTests {
         #expect(rig.store.state(of: .retryTurn("c1")).failure?.reason == .notConfirmed)
         rig.link.forget()
         rig.link.onEvent?(.ready)
-        #expect(rig.link.types == ["sessions.list", "session.open", "message.send", "message.send"])
+        #expect(rig.link.types == ["sessions.list", "session.open", "message.send", "message.send", "app.state"])
         #expect(rig.link.all("message.send").map { $0["deliveryId"]?.string } == [first, second])
         #expect(rig.entries.count == 2)
     }

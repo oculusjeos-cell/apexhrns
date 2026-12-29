@@ -6,9 +6,9 @@ struct DirectLine: Sendable {
     enum Outcome: Equatable, Sendable {
         /// The PC's own words, opened with this phone's key. Only this can be a success.
         case reply(JSONValue)
-        /// It did not reach the PC, so nothing happened there.
+        /// It never left the phone, so nothing happened at the PC.
         case notDelivered
-        /// It may have reached the PC.
+        /// It left, and the PC's own reply did not come back. Whatever the relay says, it may have arrived.
         case notConfirmed
         case notLinked
     }
@@ -25,40 +25,26 @@ struct DirectLine: Sendable {
         do { saved = try vault.load() } catch { return .notDelivered }
         guard let saved, saved.removal == nil, let channel = saved.channel else { return .notLinked }
         guard let keys = try? saved.keys.open() else { return .notDelivered }
-        func seal(at time: Int64) -> OneShotRequest? {
-            try? OneShotRequest(payload, bridgeID: saved.bridgeID, keys: keys, desktopExchangeKey: channel.desktopExchangeKey, now: time)
-        }
-
-        guard var request = seal(at: now().milliseconds) else { return .notDelivered }
-        var mayHaveArrived = false
-        var hasSetClock = false
+        // Only the phone's own clock is signed. The relay's would let it date an answer ahead and hand it in later.
+        guard let request = try? OneShotRequest(payload, bridgeID: saved.bridgeID, keys: keys, desktopExchangeKey: channel.desktopExchangeKey, now: now().milliseconds)
+        else { return .notDelivered }
+        var hasLeft = false
         for attempt in 0..<tries {
             if attempt > 0 { try? await Task.sleep(for: pause) }
             // The same message again acts once on the PC, and brings the reply that got lost.
             let answer: JSONValue
             do { answer = try await relay.call(.message, request.json, at: saved.relay) } catch {
-                if (error as? RelayProblem)?.mayHaveArrived != false { mayHaveArrived = true }
+                if (error as? RelayProblem)?.mayHaveArrived != false { hasLeft = true }
                 continue
             }
-            if answer["ok"]?.bool == true {
-                if let reply = answer["reply"], let opened = request.open(reply: reply, keys: keys, desktopExchangeKey: channel.desktopExchangeKey) {
-                    return .reply(opened)
-                }
-                return .notConfirmed
+            // From here on the relay has it, and nothing the relay says about it is proof.
+            hasLeft = true
+            if let reply = answer["reply"], let opened = request.open(reply: reply, keys: keys, desktopExchangeKey: channel.desktopExchangeKey) {
+                return .reply(opened)
             }
-            switch answer["code"]?.string {
-            case nil, "no-answer", "message-reused":
-                mayHaveArrived = true
-            case "clock" where !mayHaveArrived && !hasSetClock:
-                let phone = now().milliseconds
-                guard let time = answer["now"].plausibleTime, abs(time - phone) <= DeviceSignIn.maxOffset, let again = seal(at: time) else { return .notDelivered }
-                hasSetClock = true
-                request = again
-            default:
-                return mayHaveArrived ? .notConfirmed : .notDelivered
-            }
+            guard ["no-answer", "message-reused"].contains(answer["code"]?.string ?? "no-answer") else { break }
         }
-        return mayHaveArrived ? .notConfirmed : .notDelivered
+        return hasLeft ? .notConfirmed : .notDelivered
     }
 }
 
@@ -69,9 +55,10 @@ struct QuickAnswer: Sendable {
         /// Answered elsewhere, stopped or timed out.
         case gone(Approval.Outcome?)
         case changed
-        /// The PC wants this one answered at the PC, or could not take it from here.
+        /// The PC wants this one answered at the PC, or could not take it from here. `clock` when the PC
+        /// itself says that the phone's clock is off.
         case refused(code: String?, text: String?)
-        /// The PC was not reached. Nothing was allowed or denied.
+        /// It never left the phone. Nothing was allowed or denied.
         case notDelivered
         /// It was sent and nobody knows what became of it. The request may still wait.
         case notConfirmed
@@ -81,10 +68,11 @@ struct QuickAnswer: Sendable {
     let line: DirectLine
 
     /// Allow needs the whole request on screen and its digest, so without them nothing is sent.
-    /// Only once or deny: the wider answers need the app.
-    func answer(_ approval: Approval.ID, allow: Bool, digest: String?, shownInFull: Bool) async -> Result {
+    /// Neither is an Allow for a request that never ends. Only once or deny: the wider answers need the app.
+    func answer(_ approval: Approval.ID, allow: Bool, digest: String?, shownInFull: Bool, deadline: Date?) async -> Result {
         let digest = digest.flatMap { $0.isEmpty ? nil : $0 }
         guard !allow || (shownInFull && digest != nil) else { return .refused(code: "incomplete", text: nil) }
+        guard !allow || deadline != nil || !AlertText.allowNeedsDeadline else { return .refused(code: "no-deadline", text: nil) }
         var payload: [String: JSONValue] = [
             "type": "approval.answer", "approvalId": .string(approval), "decision": allow ? "allow" : "deny", "scope": "once", "shownInFull": .bool(shownInFull),
         ]

@@ -62,6 +62,8 @@ struct Permission: Equatable, Sendable {
         var detail: String
         /// The PC asks the person at the keyboard first.
         var confirmsOnPC: Bool
+        /// 0 is the strictest, higher asks less. Nil means the PC did not say.
+        var rank: Int?
     }
 
     var mode: String
@@ -74,6 +76,13 @@ struct Permission: Equatable, Sendable {
     struct Waiting: Equatable, Sendable {
         var mode: String
         var until: Date
+    }
+
+    /// Face ID or the passcode comes first, unless the new mode is known to be stricter than the one now.
+    func needsUnlock(toSwitchTo mode: String) -> Bool {
+        func rank(_ id: String) -> Int? { modes.first { $0.id == id }?.rank }
+        guard let new = rank(mode), let current = rank(self.mode) else { return true }
+        return new >= current
     }
 }
 

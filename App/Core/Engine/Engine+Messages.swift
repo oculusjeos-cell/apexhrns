@@ -45,6 +45,10 @@ extension Engine {
             store.access[chat] = list
             confirm(resolve(id)?.key)
         case .permission(let reply): apply(reply)
+        case .reach(let id, let alerts, let cards):
+            _ = resolve(id)
+            if let alerts { store.reach.alerts = alerts }
+            if let cards { store.reach.cards = cards }
         case .permissionWaiting(let chat, let mode, let until):
             store.permissions[chat]?.waiting = Permission.Waiting(mode: mode, until: until)
             // The PC now waits for a click there, so the answer takes as long as that may.

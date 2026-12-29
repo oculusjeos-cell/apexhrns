@@ -16,6 +16,8 @@ final class AppStore {
     var approvals: [Approval] = []
     /// Waiting requests the PC had no room to send, or that this version could not read. Answer them on the PC.
     var moreApprovals = 0
+    /// Whether the PC can reach this phone with notifications.
+    var reach = AlertReach()
     var questions: [Question] = []
     var capabilities = Capabilities()
     /// Nil until the PC reports it, here and below.
@@ -57,6 +59,7 @@ final class AppStore {
         chats = []
         approvals = []
         moreApprovals = 0
+        reach = AlertReach()
         questions = []
         capabilities = Capabilities()
         usage = nil
@@ -162,7 +165,7 @@ final class AppStore {
         for chat in chats {
             summary.helpers += chat.runningHelpers
             if waiting[chat.id] != nil { continue }
-            if chat.isWorking {
+            if chat.isStreaming {
                 summary.working += 1
             } else if chat.failure == nil, isUnread(chat) {
                 summary.ready += 1

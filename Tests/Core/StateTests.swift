@@ -26,6 +26,26 @@ struct StateTests {
         #expect(store.status(of: store.chats[4]) == .failed("The provider is overloaded. Try again in a minute."))
     }
 
+    /// Helpers that run on after the reply have their own number. The row still shows them.
+    @Test func onlyRunningRepliesCountAsWorking() {
+        let store = AppStore()
+        store.chats = [Chat(id: "a", title: "A"), Chat(id: "b", title: "B")]
+        store.chats[0].isStreaming = true
+        store.chats[1].runningHelpers = 3
+        #expect(store.summary == HomeSummary(needYou: 0, working: 1, helpers: 3, ready: 0))
+        #expect(store.chats[1].isWorking)
+    }
+
+    @Test func onlyAStricterModeNeedsNoUnlock() {
+        func mode(_ id: String, _ rank: Int?) -> Permission.Mode { Permission.Mode(id: id, label: id, detail: "", confirmsOnPC: false, rank: rank) }
+        let permission = Permission(mode: "ask", epoch: 0, modes: [mode("plan", 0), mode("ask", 1), mode("edits", 1), mode("full", 3), mode("new", nil)])
+        #expect(!permission.needsUnlock(toSwitchTo: "plan"))
+        for id in ["ask", "edits", "full", "new", "missing"] { #expect(permission.needsUnlock(toSwitchTo: id)) }
+        var unknown = permission
+        unknown.mode = "new"
+        #expect(unknown.needsUnlock(toSwitchTo: "plan"))
+    }
+
     @Test func nothingLooksLiveWhileThePCIsAway() {
         let store = Fixture.pcOffline.store(now: now)
         #expect(store.status(of: store.chats[0]) == .lastKnownWaiting)

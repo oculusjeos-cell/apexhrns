@@ -33,6 +33,8 @@ enum Inbound: Equatable, Sendable {
     case usageAccounts(id: String?, [AccountUsage], error: String?)
     case providers(id: String?, [ProviderStatus], error: String?)
     case folder(id: String?, FolderListing?, error: String?)
+    /// Nil says nothing about that one.
+    case reach(id: String?, alerts: AlertReach.State?, cards: AlertReach.State?)
 }
 
 /// A chat row, or a change to one. The outer optional says whether the PC sent the field at all,

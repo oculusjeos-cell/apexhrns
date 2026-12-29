@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// What the relay is asked outside the socket. The relay's address always comes from the code on the PC.
 enum RelayCall: String, Sendable {
@@ -128,14 +129,15 @@ struct URLSessionRelay: RelayCalls {
         request.httpBody = body.data
         // Read piece by piece: an endless reply must not fill the phone's memory.
         var data = Data()
+        let trip = Trip()
         do {
-            for try await byte in try await session.bytes(for: request).0 {
+            for try await byte in try await session.bytes(for: request, delegate: trip).0 {
                 data.append(byte)
                 guard data.count <= Self.maxReply else { throw RelayProblem.badReply }
             }
         } catch let problem as RelayProblem {
             throw problem
-        } catch let error as URLError where Self.unsent.contains(error.code) {
+        } catch let error as URLError where Self.unsent.contains(error.code) && !trip.hasLeft {
             throw RelayProblem.offline
         } catch { throw RelayProblem.network }
         guard let reply = try? JSONValue(parsing: data) else { throw RelayProblem.badReply }
@@ -143,15 +145,22 @@ struct URLSessionRelay: RelayCalls {
     }
 }
 
-extension JSONValue? {
-    /// Milliseconds since 1970, from someone who is not trusted. A time outside the years 2020 to 2100 is
-    /// none, so no sum with it can overflow.
-    var plausibleTime: Int64? {
-        self?.int.flatMap { (1_577_836_800_000...4_102_444_800_000).contains($0) ? $0 : nil }
-    }
-}
+/// Watches one call. A relay that sends the phone on to an address that does not exist would make a request
+/// it already has look like one that never left, so no call is sent on anywhere.
+final class Trip: NSObject, URLSessionTaskDelegate {
+    private let left = Mutex(false)
 
-extension Date {
-    var milliseconds: Int64 { Int64((timeIntervalSince1970 * 1_000).rounded()) }
-    init(milliseconds: Int64) { self.init(timeIntervalSince1970: Double(milliseconds) / 1_000) }
+    var hasLeft: Bool { left.withLock { $0 } }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        left.withLock { $0 = true }
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        left.withLock { $0 = true }
+        completionHandler(nil)
+    }
 }
