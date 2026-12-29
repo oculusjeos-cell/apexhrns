@@ -194,6 +194,8 @@ struct QuestionSheet: View {
         let ask = Ask.question(question)
         if let outcome = ask.outcome {
             AskOutcome(text: outcome, isSettled: ask.isSettled)
+        } else if question.isRefused {
+            onThePC
         } else if case .confirm = question.shape {
             ConfirmPair(question: question).disabled(!store.isCurrent)
         } else if question.canAnswerHere {
@@ -209,11 +211,15 @@ struct QuestionSheet: View {
             .disabled(isSending || !store.isCurrent || draft.answer(to: question) == nil)
             .accessibilityIdentifier("sendAnswer")
         } else {
-            Text("Answer on the PC")
-                .font(.headline)
-                .foregroundStyle(Ink.label2)
-                .frame(maxWidth: .infinity, minHeight: 50)
+            onThePC
         }
+    }
+
+    private var onThePC: some View {
+        Text("Answer on the PC")
+            .font(.headline)
+            .foregroundStyle(Ink.label2)
+            .frame(maxWidth: .infinity, minHeight: 50)
     }
 }
 

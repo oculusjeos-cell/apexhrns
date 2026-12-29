@@ -38,7 +38,8 @@ extension Ask {
             return switch outcome {
             case .allowed: "Allowed\(place)"
             case .denied: "Denied\(place)"
-            case .expired, .unknown: "No longer waiting"
+            case .expired: approval.wasStopped ? "Stopped" : "No longer waiting"
+            case .unknown: "No longer waiting"
             }
         case .question(let question):
             guard case .ended(let ending) = question.phase else { return nil }
@@ -111,6 +112,8 @@ extension Approval.Decision {
 extension Question {
     var failure: ActionFailure? { if case .notSent(let failure) = phase { failure } else { nil } }
     var isUnsent: Bool { if case .notSent = phase { true } else { false } }
+    /// The PC said no to an answer from here. Sending it again would not change that.
+    var isRefused: Bool { failure?.canRetry == false }
 
     var heading: String {
         if let title, !title.isEmpty { return title }

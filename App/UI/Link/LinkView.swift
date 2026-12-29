@@ -51,6 +51,8 @@ struct LinkView: View {
 
     private var isLinked: Bool { !store.needsLink || stage?.route == "linked" }
 
+    private var isWaiting: Bool { if case .waitingForPC = store.linking { !isLinked } else { false } }
+
     private var isBusy: Bool {
         switch store.linking {
         case .linking, .waitingForPC: true
@@ -122,6 +124,10 @@ struct LinkView: View {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 .buttonStyle(.action(.prominent))
+            }
+            // Not after a removal: giving up there would also erase the chats that are still here.
+            if isWaiting, !store.wasRemoved {
+                Button("Cancel") { remote.actions.unlink() }.buttonStyle(.action(.quiet))
             }
             if store.wasRemoved, !isLinked, !isAsking {
                 ConfirmRow(title: "Erase chats from this iPhone", question: "Erase for good?", verb: "Erase", isEnabled: !isBusy) {

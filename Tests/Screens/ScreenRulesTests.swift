@@ -136,6 +136,21 @@ final class ScreenRulesTests: XCTestCase {
         for shape in [choice, .text(placeholder: nil), .form([]), .unknown("new")] { XCTAssertFalse(question(shape).canAnswerOnCard) }
     }
 
+    func testARefusedAnswerIsNotOfferedAgain() {
+        var question = question(.confirm(yes: nil, no: nil))
+        question.phase = .notSent(ActionFailure(.refused, canRetry: false))
+        XCTAssertTrue(question.isRefused)
+        XCTAssertFalse(question.canAnswerOnCard)
+        question.phase = .notSent(ActionFailure(.refused))
+        XCTAssertFalse(question.isRefused)
+        XCTAssertTrue(question.canAnswerOnCard)
+    }
+
+    func testAStoppedRequestSaysSo() {
+        XCTAssertEqual(Ask.approval(approval { $0.phase = .ended(.expired, by: nil); $0.wasStopped = true }).outcome, "Stopped")
+        XCTAssertEqual(Ask.approval(approval { $0.phase = .ended(.expired, by: nil) }).outcome, "No longer waiting")
+    }
+
     func testAMarkedAnswerWaitsForTheUnlock() async {
         let actions = RecordingActions()
         let gate = Gate()

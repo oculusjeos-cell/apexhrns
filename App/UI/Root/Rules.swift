@@ -66,7 +66,7 @@ extension Approval {
 extension Question {
     /// A bare yes or no may be answered from the bar. Everything else is read in the sheet first.
     var canAnswerOnCard: Bool {
-        if case .confirm = shape { !needsUnlock(for: .confirm(true), in: nil) } else { false }
+        if case .confirm = shape, !isRefused { !needsUnlock(for: .confirm(true), in: nil) } else { false }
     }
 }
 

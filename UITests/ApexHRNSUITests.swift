@@ -72,6 +72,7 @@ final class ApexHRNSUITests: XCTestCase {
     func testAskOutcomes() {
         show("03c-ask-allowed-on-pc", "approvalAllowedOnPC", settle: 0)
         show("03o-ask-expired", "approvalExpired", settle: 0)
+        show("03s-ask-stopped", "approvalExpired", "-mark", "stopped", settle: 0)
     }
 
     func testApprovalSheet() {
@@ -110,6 +111,8 @@ final class ApexHRNSUITests: XCTestCase {
         show("09h-question-loosens", "questionChoice", "-route", "question", "-mark", "loosens")
         show("09f-question-unknown", "questionUnknown", "-route", "question")
         show("09g-question-confirm", "questionConfirm", "-route", "question")
+        show("09i-question-refused", "questionConfirm", "-route", "question", "-mark", "refused")
+        XCTAssertFalse(app.descendants(matching: .any)["questionSheet"].firstMatch.buttons["yes"].exists, "a refused answer is not offered again")
     }
 
     // MARK: Chat
@@ -228,6 +231,7 @@ final class ApexHRNSUITests: XCTestCase {
         show("10e-link-camera-off", "scanning", "-route", "camera")
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")
+        XCTAssertTrue(app.buttons["Cancel"].exists, "waiting can be given up")
         show("10h-link-not-apex", "linkNotApex")
         show("10i-link-no-network", "linkNoNetwork")
     }

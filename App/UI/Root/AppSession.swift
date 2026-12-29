@@ -69,6 +69,10 @@ struct Stage {
             store.approvals[0].isLasting = true
         case "loosens" where !store.questions.isEmpty:
             store.questions[0].marks = [Question.Effect(rank: 2, loosens: true), nil, nil]
+        case "refused" where !store.questions.isEmpty:
+            store.questions[0].phase = .notSent(ActionFailure(.refused, canRetry: false))
+        case "stopped" where !store.approvals.isEmpty:
+            store.approvals[0].wasStopped = true
         default: break
         }
     }

@@ -184,7 +184,7 @@ struct EngineConnectionTests {
         rig.link.say(["v": 1, "t": "media.chunk", "mediaId": "m1", "uploadId": "m1", "idx": 0, "index": 0, "total": 2, "checksumAlg": "fnv1a32", "checksum": "0", "slice": "aGk="])
         rig.link.say(["v": 1, "t": "browser.fullframe", "id": "nobody-asked", "sessionId": "c1", "mediaId": "m1", "chunks": 2])
         rig.link.say(["v": 1, "t": "browser.fullframe", "error": "capture failed"])
-        for type in ["accounts.state", "roadmap.capabilities.state", "elxr.panel.result", "brand.new"] { rig.link.say(["v": 1, "t": .string(type)]) }
+        for type in ["accounts.state", "roadmap.capabilities.state", "future.panel.result", "brand.new"] { rig.link.say(["v": 1, "t": .string(type)]) }
         #expect(rig.store.link.phase == .live)
         #expect(rig.store.notices.isEmpty)
         #expect(rig.link.reconnects == 0)
