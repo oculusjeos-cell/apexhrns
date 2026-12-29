@@ -117,8 +117,8 @@ struct VectorLoaderTests {
     }
 
     @Test func refusesAVersionItDoesNotKnow() {
-        #expect(throws: Vectors.Problem.unknownVersion(3)) { try Vectors(Data(#"{"version":3}"#.utf8)) }
-        #expect(throws: Vectors.Problem.unknownVersion(5)) { try Vectors(Data(#"{"version":5}"#.utf8)) }
+        #expect(throws: Vectors.Problem.unknownVersion(4)) { try Vectors(Data(#"{"version":4}"#.utf8)) }
+        #expect(throws: Vectors.Problem.unknownVersion(6)) { try Vectors(Data(#"{"version":6}"#.utf8)) }
         #expect(throws: Vectors.Problem.unknownVersion(nil)) { try Vectors(Data("{}".utf8)) }
     }
 
