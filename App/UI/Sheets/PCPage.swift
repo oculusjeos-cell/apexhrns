@@ -3,7 +3,6 @@ import SwiftUI
 struct PCPage: View {
     @Environment(AppStore.self) private var store
     @Environment(Remote.self) private var remote
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -18,7 +17,7 @@ struct PCPage: View {
                     NavigationLink("Defaults for new chats") { DefaultsPage() }
                         .disabled(store.capabilities.models.isEmpty)
                     Button {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
                     } label: {
                         HStack {
                             Text("Notifications")
@@ -120,6 +119,7 @@ private struct AccountBlock: View {
             VStack(alignment: .leading, spacing: 8) {
                 account
                 if let usage, usage.freshness != .missing, !usage.windows.isEmpty {
+                    if let label = usage.label, label != active.map(name) { Text(label).font(.footnote).foregroundStyle(Ink.label2) }
                     ForEach(usage.windows) { UsageLine(window: $0) }
                 } else {
                     Text("Not reported").font(.footnote).foregroundStyle(Ink.label2)
@@ -138,10 +138,8 @@ private struct AccountBlock: View {
 
     private var active: ProviderStatus.Account? { provider.accounts.first { $0.isActive } }
 
-    private var usage: AccountUsage? {
-        let known = store.usage?.accounts ?? []
-        return known.first { $0.id == active?.id } ?? known.first { $0.provider == provider.id && $0.isActive }
-    }
+    /// The PC lists usage apart from the accounts, with labels of its own.
+    private var usage: AccountUsage? { store.usage?.accounts.first { $0.provider == provider.id && $0.isActive } }
 
     private var account: some View {
         let states = provider.accounts.map { store.state(of: .switchAccount($0.id)) }
@@ -173,10 +171,8 @@ private struct AccountBlock: View {
         }
     }
 
-    /// The PC's own label when it has one, else the address.
     private func name(_ account: ProviderStatus.Account) -> String {
-        let label = store.usage?.accounts.first { $0.id == account.id }?.label
-        return [label ?? account.email, account.plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        [account.email ?? provider.label, account.plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

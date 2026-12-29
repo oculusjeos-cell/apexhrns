@@ -23,12 +23,13 @@ struct RootView: View {
             }
         }
         .background { Pulse() }
+        .background { Outside(isStaged: session.stage != nil) }
         .tint(Ink.label)
         .environment(session.store)
         .environment(session.remote)
         .environment(session.router)
         .environment(\.stage, session.stage)
-        .onOpenURL { session.remote.actions.link(with: $0.absoluteString) }
+        .onOpenURL(perform: receive)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active: session.remote.actions.didBecomeActive()
@@ -49,6 +50,51 @@ struct RootView: View {
             }
         }
     }
+
+    private func receive(_ url: URL) {
+        let store = session.store
+        switch IncomingLink.decide(url, needsLink: store.needsLink, linking: store.linking, current: nil) {
+        case .showAsk: store.asks.first.map { session.router.show($0.route) }
+        case .confirm(let code): session.router.incoming = code
+        case .replace, .ignore: break
+        }
+    }
+}
+
+/// Keeps what shows outside the app true, and opens what an alert was about. Draws nothing.
+private struct Outside: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @State private var keeper = ActivityKeeper()
+    let isStaged: Bool
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: wantedIsHere, initial: true) { _, isHere in
+                guard isHere, let wanted = router.wanted else { return }
+                router.wanted = nil
+                router.show(wanted)
+            }
+            .onChange(of: store.isCurrent ? store.activityState : nil) { _, state in
+                if store.isCurrent, !isStaged { keeper.show(state) }
+            }
+            .task(id: "\(store.isCurrent) \(store.asks.map(\.id))") {
+                guard store.isCurrent, !isStaged else { return }
+                Alerts.shared.watchActivities()
+                await Alerts.shared.prune()
+                await Alerts.shared.register(mayAsk: !store.asks.isEmpty)
+            }
+            .task(id: store.needsLink) { if store.needsLink, !isStaged { await Alerts.shared.clear() } }
+    }
+
+    private var wantedIsHere: Bool {
+        switch router.wanted {
+        case .approval(let id): store.approval(id) != nil
+        case .question(let id): store.question(id) != nil
+        default: false
+        }
+    }
 }
 
 /// The app of a phone that has its PC: one list, one chat, one sheet.
@@ -64,9 +110,11 @@ private struct Linked: View {
             HomeView(space: space)
                 .navigationDestination(for: Chat.ID.self) { ChatView(id: $0, store: store, space: space) }
         }
+        .modifier(WebLinks())
         .sheet(isPresented: $router.sheetShown, onDismiss: dismissed) {
             SheetHost()
                 .modifier(SheetOrigin(source: router.source, space: space))
+                .modifier(WebLinks())
                 .tint(Ink.label)
                 .presentationDetents(router.detents, selection: $router.detent)
                 .presentationDragIndicator(.visible)

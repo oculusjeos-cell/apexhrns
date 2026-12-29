@@ -111,7 +111,7 @@ private struct SettingsForm: View {
                     title: "Permission", value: permission.modes.first { $0.id == permission.mode }?.label ?? permission.mode,
                     state: store.state(of: .permission(chat.id))
                 ) {
-                    Picker("Permission", selection: Binding { permission.mode } set: { remote.actions.setPermission($0, for: chat.id) }) {
+                    Picker("Permission", selection: Binding { permission.mode } set: { remote.setPermission($0, from: permission, for: chat.id) }) {
                         ForEach(permission.modes) { Text($0.label).tag($0.id) }
                     }
                     .pickerStyle(.inline)
@@ -309,7 +309,7 @@ struct AccessPage: View {
                 Text("View only").font(.subheadline).foregroundStyle(Ink.label2)
             } else {
                 ChangeMark(state: store.state(of: .setAccess(chat, reference))) {
-                    Toggle(item.name, isOn: Binding { item.isOn } set: { remote.actions.setAccess(reference, isOn: $0, in: chat) })
+                    Toggle(item.name, isOn: Binding { item.isOn } set: { remote.setAccess(reference, isOn: $0, in: chat) })
                         .labelsHidden()
                         .tint(Ink.green)
                         .disabled(!item.isAvailable || !store.canReachPC)

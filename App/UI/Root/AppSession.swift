@@ -14,6 +14,9 @@ final class AppSession {
         self.stage = stage
         remote = Remote(actions: actions, unlock: stage == nil ? DeviceUnlock() : OpenUnlock())
         stage?.set(router, store)
+        guard stage == nil else { return }
+        Alerts.shared.store = store
+        Alerts.shared.router = router
     }
 
     static func launch() -> AppSession {
@@ -49,6 +52,7 @@ struct Stage {
         case "settings": router.show(.chat(chat, page: .settings))
         case "tool": router.show(.toolDetail(chat, "s-5"))
         case "new": router.show(.newChat)
+        case "incoming": router.incoming = "apexhrns:link"
         case "pc": router.show(.pc)
         default: break
         }

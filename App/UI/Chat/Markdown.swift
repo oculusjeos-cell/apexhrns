@@ -45,8 +45,11 @@ enum Markdown {
             result[run.range].font = Font.machineRow
             result[run.range].backgroundColor = Ink.fill
         }
-        for run in result.runs where run.link != nil {
-            result[run.range].underlineStyle = Text.LineStyle.single
+        for run in result.runs {
+            result[run.range].imageURL = nil
+            guard let link = run.link else { continue }
+            // Anything but a web address stays plain words.
+            if link.isWeb { result[run.range].underlineStyle = Text.LineStyle.single } else { result[run.range].link = nil }
         }
         inlineCache.setObject(Box(result), forKey: text as NSString)
         return result

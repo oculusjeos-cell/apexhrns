@@ -53,6 +53,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("03g-ask-too-large", "approvalTooLarge")
         XCTAssertFalse(app.buttons["allow"].exists)
         show("03h-ask-changed", "approvalChanged")
+        XCTAssertFalse(app.buttons["allow"].exists, "a request that changed is read in the sheet")
+        show("03p-ask-app", "approvalApp")
+        XCTAssertFalse(app.buttons["allow"].exists, "an app prompt is read in the sheet")
         show("03i-ask-many", "approvalsMany")
         show("03j-ask-largest-text", "approvalLow", largest: true)
         show("03k-ask-home-light", "approvalLow", "-route", "home", light: true)
@@ -190,6 +193,8 @@ final class ApexHRNSUITests: XCTestCase {
         show("10d-link-removed-on-pc", "unlinkedOnPC")
         show("10j-link-erase-asks", "unlinkedOnPC") { self.app.buttons["Erase chats from this iPhone"].tap() }
         XCTAssertTrue(app.buttons["Erase"].exists && app.buttons["Cancel"].exists, "erasing asks first")
+        show("10k-link-from-outside", "scanning", "-route", "incoming")
+        XCTAssertTrue(app.buttons["Link"].exists && app.buttons["Cancel"].exists, "a link from outside asks first")
         show("10e-link-camera-off", "scanning", "-route", "camera")
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")

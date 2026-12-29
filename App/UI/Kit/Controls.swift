@@ -129,13 +129,33 @@ struct NotSentTag: View {
     }
 }
 
+/// False until what is on screen stood still for a moment, so a tap already on its way never lands on something new.
+struct Steady<ID: Hashable, Content: View>: View {
+    let id: ID
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var seen: ID?
+
+    init(_ id: ID, @ViewBuilder content: @escaping (Bool) -> Content) {
+        self.id = id
+        self.content = content
+    }
+
+    var body: some View {
+        content(seen == id)
+            .task(id: id) {
+                try? await Task.sleep(for: .milliseconds(600))
+                if !Task.isCancelled { seen = id }
+            }
+    }
+}
+
 /// The literal words of the machine.
 struct CodeBlock: View {
     let text: String
     var lineLimit: Int?
 
     var body: some View {
-        Text(verbatim: text)
+        Text(verbatim: text.revealed)
             .font(.machine)
             .lineSpacing(2)
             .foregroundStyle(Ink.label)

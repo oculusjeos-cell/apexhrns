@@ -6,8 +6,8 @@ struct ApprovalSheet: View {
     @Environment(Router.self) private var router
     @Environment(Remote.self) private var remote
     let id: Approval.ID
-    /// The end of the input was on screen. Allow waits for it.
-    @State private var wasRead = false
+    /// The digest whose end was on screen. Allow waits for it to be this one.
+    @State private var read: String?
     /// Keeps the page whole while it fades after the PC dropped the request.
     @State private var last: Approval?
 
@@ -28,7 +28,6 @@ struct ApprovalSheet: View {
         }
         .onChange(of: store.approval(id), initial: true) { old, new in
             if let new {
-                if new.digest != last?.digest { wasRead = false }
                 last = new
             } else if old != nil {
                 router.leave()
@@ -62,7 +61,7 @@ struct ApprovalSheet: View {
             Color.clear
                 .frame(height: 1)
                 .padding(.vertical, -6)
-                .onScrollVisibilityChange(threshold: 0.5) { if $0 { wasRead = true } }
+                .onScrollVisibilityChange(threshold: 0.5) { [digest = approval.digest] isSeen in if isSeen { read = digest } }
                 .id(approval.digest)
             FillGroup {
                 Fact(name: "Tool", value: approval.tool)
@@ -80,7 +79,7 @@ struct ApprovalSheet: View {
                     if !app.warning.isEmpty {
                         HStack(alignment: .top, spacing: 6) {
                             Glyph(.warn, size: 16)
-                            Text(app.warning)
+                            Text(verbatim: app.warning.revealed)
                         }
                         .font(.subheadline)
                         .foregroundStyle(app.isSensitive ? Ink.red : Ink.label2)
@@ -114,7 +113,7 @@ struct ApprovalSheet: View {
     @ViewBuilder
     private func deny(_ approval: Approval) -> some View {
         let isProminent = approval.risk == .high || !approval.canAllow
-        if approval.offersNever, approval.canAllow, approval.unsent?.isDeny != true, approval.sending?.isDeny != true {
+        if approval.offersNever, approval.canAllow, approval.retry?.isDeny != true, approval.sending?.isDeny != true {
             Menu {
                 Button("Deny") { remote.answer(approval, .deny) }
                 Button("Never allow") { remote.answer(approval, .allow(.never)) }
@@ -126,34 +125,36 @@ struct ApprovalSheet: View {
             .disabled(approval.sending != nil)
             .accessibilityIdentifier("deny")
         } else {
-            DenyButton(approval: approval, title: "Deny", isProminent: isProminent) { remote.answer(approval, approval.unsent ?? .deny) }
+            DenyButton(approval: approval, title: "Deny", isProminent: isProminent) { remote.answer(approval, approval.retry.flatMap { $0.isDeny ? $0 : nil } ?? .deny) }
         }
     }
 
     @ViewBuilder
     private func allow(_ approval: Approval) -> some View {
         let isProminent = approval.risk == .low
-        let retried = approval.unsent.flatMap { $0.isDeny ? nil : $0 }
-        Group {
-            if approval.allowScopes.count > 1, retried == nil, approval.sending?.isDeny != false {
-                Menu {
-                    ForEach(approval.allowScopes, id: \.self) { scope in
-                        Button(scope == .always ? "Always allow" : "Allow once") { remote.answer(approval, .allow(scope)) }
+        let retried = approval.retry.flatMap { $0.isDeny ? nil : $0 }
+        Steady(approval.digest) { isSteady in
+            Group {
+                if approval.allowScopes.count > 1, retried == nil, approval.sending?.isDeny != false {
+                    Menu {
+                        ForEach(approval.allowScopes, id: \.self) { scope in
+                            Button(scope == .always ? "Always allow" : "Allow once") { remote.answer(approval, .allow(scope)) }
+                        }
+                    } label: {
+                        MenuLabel(title: "Allow")
                     }
-                } label: {
-                    MenuLabel(title: "Allow")
-                }
-                .menuOrder(.priority)
-                .buttonStyle(.action(isProminent ? .prominent : .quiet))
-                .accessibilityIdentifier("allow")
-            } else {
-                let scope = approval.allowScopes.first ?? .once
-                AllowButton(approval: approval, title: scope == .always ? "Always allow" : "Allow once", isProminent: isProminent) {
-                    remote.answer(approval, retried ?? .allow(scope))
+                    .menuOrder(.priority)
+                    .buttonStyle(.action(isProminent ? .prominent : .quiet))
+                    .accessibilityIdentifier("allow")
+                } else {
+                    let scope = approval.allowScopes.first ?? .once
+                    AllowButton(approval: approval, title: scope == .always ? "Always allow" : "Allow once", isProminent: isProminent) {
+                        remote.answer(approval, retried ?? .allow(scope))
+                    }
                 }
             }
+            .disabled(!isSteady || read != approval.digest || approval.sending != nil)
         }
-        .disabled(!wasRead || approval.sending != nil)
     }
 }
 
@@ -181,7 +182,7 @@ private struct Fact: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 16))
         layout {
             Text(name).foregroundStyle(Ink.label2)
-            Text(value)
+            Text(verbatim: value.revealed)
                 .font(isPath ? .machine : .subheadline)
                 .foregroundStyle(Ink.label)
                 .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)

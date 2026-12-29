@@ -80,7 +80,7 @@ struct AskSubline: View {
         Group {
             switch ask {
             case .approval(let approval):
-                if approval.unsent != nil {
+                if approval.unsent != nil, !approval.hasChanged {
                     NotSentTag()
                 } else {
                     HStack(spacing: 6) {
@@ -149,22 +149,32 @@ private struct ApprovalCardBody: View {
     let isOver: Bool
     let outcome: AskOutcome?
 
-    /// The whole input is on screen. Allow needs it, so it stays false until measured.
-    @State private var fits = false
+    /// The digest whose whole input is on screen. Allow needs it to be this one.
+    @State private var shown: String?
 
     var body: some View {
-        VStack(spacing: 14) {
-            if let text = approval.singleInput ?? approval.fields.first?.value {
-                MeasuredCode(text: text, limit: 4, fits: $fits)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let text = approval.singleInput ?? approval.fields.first?.value {
+                    Measured(isTooLong: text.count > 1_200, fits: fits(approval.digest)) { isWhole in
+                        CodeBlock(text: String(text.prefix(1_200)), lineLimit: isWhole ? nil : 4)
+                    }
                     .id(approval.digest)
+                }
+                if !approval.effect.isEmpty {
+                    Text(verbatim: approval.effect.revealed)
+                        .font(.footnote)
+                        .foregroundStyle(Ink.label2)
+                        .padding(.horizontal, 12)
+                }
             }
             if let outcome { outcome } else { buttons }
         }
         .padding(.top, 12)
     }
 
-    private var canAllowHere: Bool {
-        approval.canAllow && approval.risk == .low && fits && approval.singleInput != nil && approval.allowScopes.contains(.once)
+    private func fits(_ digest: String) -> Binding<Bool> {
+        Binding { shown == digest } set: { shown = $0 ? digest : nil }
     }
 
     private var buttons: some View {
@@ -176,8 +186,11 @@ private struct ApprovalCardBody: View {
                 AnswerPair {
                     deny(isProminent: approval.risk == .high)
                 } right: {
-                    if canAllowHere {
-                        AllowButton(approval: approval, title: "Allow once", isProminent: true) { remote.answer(approval, .allow(.once)) }
+                    if approval.canAllowOnCard, shown == approval.digest {
+                        Steady(approval.digest) { isSteady in
+                            AllowButton(approval: approval, title: "Allow once", isProminent: true) { remote.answer(approval, .allow(.once)) }
+                                .disabled(!isSteady)
+                        }
                     } else {
                         Button("Open") { router.show(.approval(approval.id), from: "ask") }
                             .buttonStyle(.action(approval.risk == .high ? .quiet : .prominent))
@@ -204,7 +217,7 @@ struct DenyButton: View {
     var body: some View {
         let isSending = approval.sending?.isDeny == true
         Button(action: action) {
-            ActionLabel(title: approval.unsent?.isDeny == true ? "Retry" : title, busyTitle: "Denying", isBusy: isSending)
+            ActionLabel(title: approval.retry?.isDeny == true ? "Retry" : title, busyTitle: "Denying", isBusy: isSending)
         }
         .buttonStyle(.action(isProminent ? .prominent : .quiet, isBusy: isSending))
         .disabled(approval.sending != nil)
@@ -221,7 +234,7 @@ struct AllowButton: View {
     var body: some View {
         let isSending = approval.sending?.isDeny == false
         Button(action: action) {
-            ActionLabel(title: approval.unsent?.isDeny == false ? "Retry" : title, busyTitle: "Allowing", isBusy: isSending)
+            ActionLabel(title: approval.retry?.isDeny == false ? "Retry" : title, busyTitle: "Allowing", isBusy: isSending)
         }
         .buttonStyle(.action(isProminent ? .prominent : .quiet, isBusy: isSending))
         .disabled(approval.sending != nil)
@@ -229,23 +242,22 @@ struct AllowButton: View {
     }
 }
 
-/// Code cut to a few lines that knows whether anything was cut.
-struct MeasuredCode: View {
-    let text: String
-    let limit: Int
+/// Something cut to a few lines that knows whether anything was cut.
+struct Measured<Content: View>: View {
+    /// Then it never fits, and is not worth laying out twice.
+    let isTooLong: Bool
     @Binding var fits: Bool
+    /// Drawn cut, and once more whole and hidden.
+    @ViewBuilder let content: (_ isWhole: Bool) -> Content
     @State private var full: CGFloat = .infinity
     @State private var shown: CGFloat = 0
 
-    /// Longer than this never fits, and is not worth laying out twice.
-    private static let longest = 1_200
-
     var body: some View {
-        CodeBlock(text: text.count > Self.longest ? String(text.prefix(Self.longest)) : text, lineLimit: limit)
+        content(false)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { shown = $0; update() }
             .background(alignment: .top) {
-                if text.count <= Self.longest {
-                    CodeBlock(text: text)
+                if !isTooLong {
+                    content(true)
                         .fixedSize(horizontal: false, vertical: true)
                         .hidden()
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { full = $0; update() }
@@ -253,7 +265,7 @@ struct MeasuredCode: View {
             }
     }
 
-    private func update() { fits = text.count <= Self.longest && shown > 0 && full <= shown + 1 }
+    private func update() { fits = !isTooLong && shown > 0 && full <= shown + 1 }
 }
 
 private struct QuestionCardBody: View {
@@ -261,15 +273,21 @@ private struct QuestionCardBody: View {
     @Environment(Router.self) private var router
     let question: Question
     let outcome: AskOutcome?
+    /// The message that is whole on screen. Yes and No need it.
+    @State private var shown: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if case .confirm = question.shape, let text = question.bodyText {
-                Text(Markdown.inline(text))
-                    .font(.subheadline)
-                    .foregroundStyle(Ink.label2)
-                    .lineLimit(4)
-                    .padding(.leading, 32)
+                Measured(isTooLong: text.count > 1_200, fits: Binding { shown == text } set: { shown = $0 ? text : nil }) { isWhole in
+                    Text(Markdown.inline(String(text.prefix(1_200))))
+                        .font(.subheadline)
+                        .foregroundStyle(Ink.label2)
+                        .lineLimit(isWhole ? nil : 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(text)
+                .padding(.leading, 32)
             }
             if let outcome { outcome } else { buttons }
         }
@@ -279,13 +297,13 @@ private struct QuestionCardBody: View {
     @ViewBuilder
     private var buttons: some View {
         switch question.shape {
-        case .confirm: ConfirmPair(question: question)
+        case .confirm where question.bodyText == nil || question.bodyText == shown: ConfirmPair(question: question)
         default:
             AnswerPair {
                 Button("Later") { withMotion(Motion.snap) { remote.actions.setAside(question.id, true) } }
                     .buttonStyle(.action(.quiet))
             } right: {
-                Button(question.canAnswerHere ? "Answer" : "Open") { router.show(.question(question.id), from: "ask") }
+                Button("Open") { router.show(.question(question.id), from: "ask") }
                     .buttonStyle(.action(.prominent))
                     .accessibilityIdentifier("answer")
             }
@@ -301,10 +319,13 @@ struct ConfirmPair: View {
 
     var body: some View {
         if case .confirm(let yes, let no) = question.shape {
-            AnswerPair {
-                button(no ?? "No", false)
-            } right: {
-                button(yes ?? "Yes", true)
+            Steady([question.id, question.message ?? ""]) { isSteady in
+                AnswerPair {
+                    button(no ?? "No", false)
+                } right: {
+                    button(yes ?? "Yes", true)
+                }
+                .disabled(!isSteady)
             }
         }
     }

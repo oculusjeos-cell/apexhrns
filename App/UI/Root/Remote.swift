@@ -2,30 +2,38 @@ import LocalAuthentication
 import Observation
 import SwiftUI
 
-/// What the screens do things with: the PC's actions, and the check before an Allow.
+/// What the screens do things with: the PC's actions, and the check before anything that gives the PC more freedom.
 @MainActor @Observable
 final class Remote {
     @ObservationIgnored let actions: any AppActions
     @ObservationIgnored private let unlock: any Unlock
+    @ObservationIgnored private var isAsking = false
 
     init(actions: any AppActions, unlock: any Unlock) {
         self.actions = actions
         self.unlock = unlock
     }
 
-    /// Face ID or the passcode stands before a high risk Allow and before anything lasting. Never before a Deny.
-    static func needsUnlock(_ decision: Approval.Decision, for approval: Approval) -> Bool {
-        switch decision {
-        case .deny, .allow(.never): false
-        case .allow(.always): true
-        case .allow(.once): approval.risk == .high
-        }
+    func answer(_ approval: Approval, _ decision: Approval.Decision) {
+        gate(approval.needsUnlock(for: decision), "Allow \(approval.title.revealed.prefix(80))") { $0.answer(approval, decision) }
     }
 
-    func answer(_ approval: Approval, _ decision: Approval.Decision) {
-        guard Self.needsUnlock(decision, for: approval) else { return actions.answer(approval, decision) }
+    func setPermission(_ mode: String, from now: Permission, for chat: Chat.ID) {
+        gate(now.loosens(with: mode), "Change what this chat may do") { $0.setPermission(mode, for: chat) }
+    }
+
+    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID) {
+        gate(isOn, "Turn this on for all chats") { $0.setAccess(item, isOn: isOn, in: chat) }
+    }
+
+    private func gate(_ isNeeded: Bool, _ reason: String, _ act: @escaping (any AppActions) -> Void) {
+        guard isNeeded else { return act(actions) }
+        guard !isAsking else { return }
+        isAsking = true
         Task {
-            if await unlock.confirm(approval.title) { actions.answer(approval, decision) }
+            let isAllowed = await unlock.confirm(reason)
+            isAsking = false
+            if isAllowed { act(actions) }
         }
     }
 }

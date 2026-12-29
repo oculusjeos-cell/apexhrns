@@ -5,7 +5,7 @@ import SwiftUI
 struct LinkView: View {
     @Environment(AppStore.self) private var store
     @Environment(Remote.self) private var remote
-    @Environment(\.openURL) private var openURL
+    @Environment(Router.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     let stage: Stage?
     @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
@@ -62,7 +62,10 @@ struct LinkView: View {
         return stage?.route == "camera" || (stage == nil && (camera == .denied || camera == .restricted))
     }
 
-    private var canScan: Bool { !isLinked && !isBusy }
+    private var canScan: Bool { !isLinked && !isBusy && !isAsking }
+
+    /// A code came in as a link. The person did not point a camera at it, so it needs a yes.
+    private var isAsking: Bool { router.incoming != nil && !isLinked && !isBusy }
 
     private var finder: some View {
         GeometryReader { space in
@@ -100,13 +103,23 @@ struct LinkView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("linkTitle")
             }
-            if isCameraOff {
+            if isAsking {
+                AnswerPair {
+                    Button("Cancel") { router.incoming = nil }.buttonStyle(.action(.quiet))
+                } right: {
+                    Button("Link") {
+                        if let code = router.incoming { remote.actions.link(with: code) }
+                        router.incoming = nil
+                    }
+                    .buttonStyle(.action(.prominent))
+                }
+            } else if isCameraOff {
                 Button("Open Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 .buttonStyle(.action(.prominent))
             }
-            if store.wasRemoved, !isLinked {
+            if store.wasRemoved, !isLinked, !isAsking {
                 ConfirmRow(title: "Erase chats from this iPhone", question: "Erase for good?", verb: "Erase", isEnabled: !isBusy) {
                     remote.actions.unlink()
                 }
@@ -122,6 +135,7 @@ struct LinkView: View {
 
     private var title: String {
         if isLinked { return store.link.pcName.map { "Linked to \($0)" } ?? "Linked" }
+        if isAsking { return "Link this iPhone?" }
         if isCameraOff { return "Camera is off" }
         switch store.linking {
         case .linking: return "Linking"

@@ -86,6 +86,9 @@ extension Approval {
     var sending: Decision? { if case .sending(let decision) = phase { decision } else { nil } }
     var unsent: Decision? { if case .notSent(let decision, _) = phase { decision } else { nil } }
 
+    /// The answer to send again. Never one that was meant for something else.
+    var retry: Decision? { hasChanged ? nil : unsent }
+
     /// Why only a Deny is possible here.
     var pcOnlyText: String? {
         guard !canAllow else { return nil }
@@ -105,6 +108,7 @@ extension Approval.Decision {
 
 extension Question {
     var isUnsent: Bool { if case .notSent = phase { true } else { false } }
+    var isConfirm: Bool { if case .confirm = shape { true } else { false } }
 
     var heading: String {
         if let title, !title.isEmpty { return title }

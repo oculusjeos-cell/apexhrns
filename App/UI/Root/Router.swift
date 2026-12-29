@@ -71,6 +71,10 @@ final class Router {
     var lowered: Set<Ask.ID> = []
     /// Asks whose result was shown long enough.
     var finished: Set<Ask.ID> = []
+    /// The ask an alert was about. It opens as soon as the PC sent it.
+    var wanted: SheetRoute?
+    /// A code that came in as a link and waits for a yes.
+    var incoming: String?
     /// Half filled answers, kept while their question is put aside.
     var answers: [Question.ID: AnswerDraft] = [:]
     /// Half written words of the small fields, by field.
