@@ -540,6 +540,33 @@ struct LinkTests {
         link.disconnect()
     }
 
+    /// The PC takes the phone between two asks: the relay does not know the key, then the code is used, then it knows the key.
+    @Test func aLinkThatLandsWhileComingBack() async throws {
+        pc.isOnline = false
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.connections == 1 })
+        let client = try #require(pc.clients.first)
+        link.disconnect()
+        pc.isOnline = true
+        pc.greets = false
+        pc.answers = [RelayProblem(code: "unknown-key", text: "No"), RelayProblem(code: "link-used", text: "Used"), nil]
+        link.connect()
+        #expect(await eventually { pc.connections == 2 })
+        #expect(pc.asked == [true, false, true, false])
+        // The code goes again only with the key it was reserved for.
+        #expect(pc.clients.allSatisfy { $0 == client })
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(ears.linked.isEmpty)
+        #expect(ears.readies == 0)
+        #expect(!link.isLinked)
+        #expect(vault.content == nil)
+        pc.say(["t": "ready", "app": "apex", "version": "4.2.0"])
+        #expect(await eventually { ears.linked == [false] && ears.readies == 1 })
+        #expect(link.isLinked)
+        #expect(!ears.linking.contains(.expired))
+        link.disconnect()
+    }
+
     @Test(arguments: [false, true])
     func aCodeThatRanOutWhileAwayIsOver(isKept: Bool) async throws {
         let clock = Mutex(Date.now)

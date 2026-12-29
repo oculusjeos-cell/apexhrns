@@ -27,6 +27,23 @@ enum IncomingLink: Equatable {
     }
 }
 
+/// When linking can be given up.
+enum GivingUp {
+    /// Linking takes a second or two. After this long there is a way out.
+    static let patience: TimeInterval = 4
+
+    /// `isTaken`: a PC has taken the phone and only its name is awaited, so nothing is left to give up.
+    static func isOffered(_ linking: LinkingState, needsLink: Bool, isTaken: Bool, waited: TimeInterval) -> Bool {
+        switch linking {
+        case .waitingForPC: true
+        case .linking: !needsLink || (!isTaken && waited >= patience)
+        // Without a network a first link has the camera open again. Replacing a PC shows only the wait.
+        case .noNetwork: !needsLink
+        case .scanning, .expired, .notAnApexCode, .failed: false
+        }
+    }
+}
+
 /// A code that waits for a yes, and how to tell the PC it came from.
 struct LinkQuestion: Equatable {
     var text: String

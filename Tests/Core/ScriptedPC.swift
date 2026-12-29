@@ -25,6 +25,8 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     /// The relay's no to the code only, and to the phone's own key only.
     var codeProblem: RelayProblem?
     var keyProblem: RelayProblem?
+    /// What the relay says to the next asks, one by one. Nil is a ticket.
+    var answers: [RelayProblem?] = []
     /// The relay answers this late, also when nobody waits any more.
     var delay: Duration?
     var denial: (code: String?, reason: String)?
@@ -78,14 +80,22 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
 
     private var phoneID = ""
     private var asks: [Bool] = []
+    private var askers: [String] = []
+    /// Which phone asked, each time.
+    var clients: [String] { lock.withLock { askers } }
     /// Every ticket asked for: true with the code, false with the phone's own key.
     var asked: [Bool] { lock.withLock { asks } }
 
     func ticket(relay: URL, bridgeID: String, keys: any DeviceKeys, code: LinkCode?) async throws -> Ticket {
-        lock.withLock { asks.append(code != nil) }
+        lock.withLock {
+            asks.append(code != nil)
+            askers.append(keys.clientID)
+        }
         if let delay { await Task.detached { try? await Task.sleep(for: delay) }.value }
         return try lock.withLock {
-            if let problem = signInProblem ?? (code == nil ? keyProblem : codeProblem) { throw problem }
+            if !answers.isEmpty {
+                if let problem = answers.removeFirst() { throw problem }
+            } else if let problem = signInProblem ?? (code == nil ? keyProblem : codeProblem) { throw problem }
             phoneID = keys.clientID
             return Ticket(value: "ticket", channel: channelID, clockOffset: 0, isPCOnline: isOnline)
         }

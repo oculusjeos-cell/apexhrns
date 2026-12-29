@@ -38,6 +38,24 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertEqual(try decide(code, linking: .waitingForPC("Allow this phone?")), .ignore)
     }
 
+    func testLinkingCanBeGivenUpWhenItTakesLong() {
+        func offered(_ state: LinkingState, needsLink: Bool = true, isTaken: Bool = false, waited: TimeInterval = 0) -> Bool {
+            GivingUp.isOffered(state, needsLink: needsLink, isTaken: isTaken, waited: waited)
+        }
+        XCTAssertEqual(GivingUp.patience, 4)
+        XCTAssertFalse(offered(.linking))
+        XCTAssertFalse(offered(.linking, waited: 3.99))
+        XCTAssertTrue(offered(.linking, waited: 4))
+        XCTAssertFalse(offered(.linking, isTaken: true, waited: 60), "a PC has taken the phone already")
+        XCTAssertTrue(offered(.waitingForPC("The PC is offline.")), "waiting can be given up at once")
+        for state in [LinkingState.linking, .waitingForPC("The PC is offline."), .noNetwork] {
+            XCTAssertTrue(offered(state, needsLink: false, isTaken: true), "replacing a PC can be given up at once")
+        }
+        for state in [LinkingState.scanning, .expired, .notAnApexCode, .noNetwork, .failed("No")] {
+            XCTAssertFalse(offered(state, waited: 60), "nothing to give up")
+        }
+    }
+
     func testTheQuestionNamesThePC() throws {
         let question = try XCTUnwrap(LinkQuestion(code, current: nil))
         XCTAssertEqual(question.code.pcName, "Studio")

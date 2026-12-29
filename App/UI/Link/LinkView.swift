@@ -10,8 +10,7 @@ struct LinkView: View {
     let stage: Stage?
     @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var flashes = false
-    /// Linking takes a second or two. After that there is a way out.
-    @State private var isSlow = false
+    @State private var waited: TimeInterval = 0
 
     private static let hole: CGFloat = 272
 
@@ -49,19 +48,18 @@ struct LinkView: View {
             withMotion(Motion.fade) { flashes = false }
         }
         .task(id: isPairing) {
-            isSlow = false
+            waited = 0
             guard isPairing, stage == nil else { return }
-            try? await Task.sleep(for: .seconds(4))
+            try? await Task.sleep(for: .seconds(GivingUp.patience))
             guard !Task.isCancelled else { return }
-            withMotion(Motion.settle) { isSlow = true }
+            withMotion(Motion.settle) { waited = GivingUp.patience }
         }
         .group("link")
     }
 
-    /// No PC has taken the phone yet. Once one has, only its name is awaited and nothing is left to give up.
-    private var isPairing: Bool {
-        store.linking == .linking && store.needsLink && (store.link.fingerprint == nil || store.wasRemoved)
-    }
+    private var isPairing: Bool { store.linking == .linking && store.needsLink && !isTaken }
+
+    private var isTaken: Bool { store.link.fingerprint != nil && !store.wasRemoved }
 
     private var isLinked: Bool { !store.needsLink && !store.isReplacing || stage?.route == "linked" }
 
@@ -75,8 +73,7 @@ struct LinkView: View {
     }
 
     private var canGiveUp: Bool {
-        if store.isReplacing || (isPairing && isSlow) { return true }
-        return if case .waitingForPC = store.linking { !isLinked } else { false }
+        GivingUp.isOffered(store.linking, needsLink: store.needsLink, isTaken: isTaken, waited: waited)
     }
 
     private var isBusy: Bool {
