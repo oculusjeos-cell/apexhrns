@@ -1,0 +1,45 @@
+import SwiftUI
+
+// Every use of an API that is new in iOS 26 goes through this file, so a fallback is one change.
+
+extension View {
+    /// The floating glass of the bars, the ask bar and the composer.
+    func glassSurface(_ shape: some Shape) -> some View {
+        glassEffect(.regular, in: shape)
+    }
+
+    func glassSurface(radius: CGFloat) -> some View {
+        glassSurface(.rect(cornerRadius: radius, style: .continuous))
+    }
+
+    /// Text fades under the bars instead of running into them.
+    func softEdges() -> some View {
+        scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+    }
+
+    /// Lets a sheet grow out of this control.
+    func opensSheet(_ id: String, in space: Namespace.ID) -> some View {
+        matchedTransitionSource(id: id, in: space)
+    }
+
+    /// An opaque card on the background.
+    func card(radius: CGFloat = 24) -> some View {
+        background(Ink.elev, in: .rect(cornerRadius: radius, style: .continuous))
+            .clipShape(.rect(cornerRadius: radius, style: .continuous))
+    }
+}
+
+/// Grows the sheet out of the control that opened it.
+struct SheetOrigin: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let source: String?
+    let space: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if let source, !reduceMotion {
+            content.navigationTransition(.zoom(sourceID: source, in: space))
+        } else {
+            content
+        }
+    }
+}

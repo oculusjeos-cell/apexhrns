@@ -1,0 +1,102 @@
+import SwiftUI
+
+struct RootView: View {
+    let session: AppSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Namespace private var space
+    @State private var showsLink: Bool
+
+    init(session: AppSession) {
+        self.session = session
+        _showsLink = State(initialValue: session.store.needsLink || session.stage?.showsLink == true)
+    }
+
+    var body: some View {
+        ZStack {
+            Ink.bg.ignoresSafeArea()
+            if showsLink {
+                LinkView(stage: session.stage)
+                    .transition(.opacity)
+            } else {
+                Linked(space: space)
+                    .transition(.opacity)
+            }
+        }
+        .background { Pulse() }
+        .tint(Ink.label)
+        .environment(session.store)
+        .environment(session.remote)
+        .environment(session.router)
+        .environment(\.stage, session.stage)
+        .onOpenURL { session.remote.actions.link(with: $0.absoluteString) }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: session.remote.actions.didBecomeActive()
+            case .background: session.remote.actions.didEnterBackground()
+            default: break
+            }
+        }
+        .task(id: session.store.needsLink) {
+            if session.store.needsLink {
+                session.router.sheetShown = false
+                session.router.path = []
+                withMotion(Motion.settle) { showsLink = true }
+            } else if showsLink, session.stage?.showsLink != true {
+                // "Linked to" stays for a moment before the first list.
+                try? await Task.sleep(for: .seconds(1.2))
+                guard !Task.isCancelled else { return }
+                withMotion(Motion.settle) { showsLink = false }
+            }
+        }
+    }
+}
+
+/// The app of a phone that has its PC: one list, one chat, one sheet.
+private struct Linked: View {
+    @Environment(Router.self) private var router
+    @Environment(AppStore.self) private var store
+    @Environment(Remote.self) private var remote
+    let space: Namespace.ID
+
+    var body: some View {
+        @Bindable var router = router
+        NavigationStack(path: $router.path) {
+            HomeView(space: space)
+                .navigationDestination(for: Chat.ID.self) { ChatView(id: $0, store: store, space: space) }
+        }
+        .sheet(isPresented: $router.sheetShown, onDismiss: dismissed) {
+            SheetHost()
+                .modifier(SheetOrigin(source: router.source, space: space))
+                .tint(Ink.label)
+                .presentationDetents(router.detents, selection: $router.detent)
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    /// A question dragged away is put aside. It stays as a pill.
+    private func dismissed() {
+        if case .question(let id) = router.route, let question = store.question(id), question.isOpen, question.phase != .sending, !question.isSetAside {
+            remote.actions.setAside(id, true)
+        }
+        router.didDismiss()
+    }
+}
+
+extension AppStore {
+    /// The phone has no PC, or its PC removed it.
+    var needsLink: Bool {
+        switch link.phase {
+        case .notLinked: true
+        case .refused(let refusal): refusal.code == .unlinked
+        default: false
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var stage: Stage?
+}
+
+extension Stage {
+    var showsLink: Bool { ["linked", "camera"].contains(route) }
+}

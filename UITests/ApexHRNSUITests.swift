@@ -1,13 +1,221 @@
 import XCTest
 
+/// One picture for every designed screen and state, named after the design's own pictures.
+/// Every launch shows invented data, see `Fixture`.
+@MainActor
 final class ApexHRNSUITests: XCTestCase {
-    func testLaunches() {
-        let app = XCUIApplication()
-        app.launch()
-        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 30))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Launch"
-        shot.lifetime = .keepAlways
-        add(shot)
+    private var app: XCUIApplication!
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        XCUIDevice.shared.appearance = .dark
+    }
+
+    // MARK: Home
+
+    func testHome() {
+        show("01-home-dark", "homeBusy", "-lower", "YES")
+        show("01-home-light", "homeBusy", "-lower", "YES", light: true)
+        show("01b-home-working", "homeWorking")
+        show("01c-home-quiet", "homeQuiet")
+        show("01d-home-empty", "homeEmpty")
+        show("01e-home-cached", "homeCached")
+        show("01f-home-largest-text", "homeBusy", "-lower", "YES", largest: true)
+        show("01g-home-search", "homeQuiet") {
+            self.app.searchFields.firstMatch.tap()
+            self.app.typeText("tax")
+        }
+    }
+
+    func testHomeAway() {
+        show("11-pc-offline-light", "pcOffline", "-route", "home", light: true)
+        show("11b-pc-asleep", "pcAsleep", "-route", "home")
+        show("11c-apex-closed", "apexClosed", "-route", "home")
+        show("11d-phone-offline", "phoneOffline", "-route", "home")
+        show("11e-phone-too-old", "phoneTooOld", "-route", "home")
+        show("11f-pc-too-old", "pcTooOld", "-route", "home")
+        show("11g-clock-wrong", "clockWrong", "-route", "home")
+        show("11h-waiting-for-yes", "waitingForYes", "-route", "home")
+    }
+
+    // MARK: Asks
+
+    func testAskBar() {
+        show("03-approval-in-app-dark", "approvalLow")
+        XCTAssertTrue(app.buttons["allow"].exists, "a short low risk request can be allowed from the bar")
+        show("03b-ask-sending-dark", "approvalSending")
+        show("03d-ask-not-sent-dark", "approvalNotSent")
+        show("03e-ask-high-risk", "approvalHigh")
+        XCTAssertFalse(app.buttons["allow"].exists, "the bar never allows a high risk request")
+        XCTAssertTrue(app.buttons["open"].exists)
+        show("03f-ask-pc-only", "approvalPCOnly")
+        XCTAssertFalse(app.buttons["allow"].exists || app.buttons["open"].exists)
+        show("03g-ask-too-large", "approvalTooLarge")
+        XCTAssertFalse(app.buttons["allow"].exists)
+        show("03h-ask-changed", "approvalChanged")
+        show("03i-ask-many", "approvalsMany")
+        show("03j-ask-largest-text", "approvalLow", largest: true)
+        show("03k-ask-home-light", "approvalLow", "-route", "home", light: true)
+        show("03l-ask-question", "questionConfirm")
+        show("03m-ask-choice", "questionChoice")
+        show("03n-ask-put-aside", "questionLater")
+    }
+
+    /// Results leave the bar by themselves, so these are taken at once.
+    func testAskOutcomes() {
+        show("03c-ask-allowed-on-pc", "approvalAllowedOnPC", settle: 0)
+        show("03o-ask-expired", "approvalExpired", settle: 0)
+    }
+
+    func testApprovalSheet() {
+        show("04-approval-high-risk-dark", "approvalHigh", "-route", "approval")
+        let allow = app.buttons["allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        XCTAssertTrue(allow.isEnabled, "a short input is read at once")
+        XCTAssertTrue(app.buttons["deny"].isEnabled)
+        show("04b-approval-scopes-dark", "approvalScopes", "-route", "approval") { self.app.buttons["allow"].tap() }
+        XCTAssertTrue(app.buttons["Always allow"].exists)
+        show("04c-approval-deny-menu", "approvalScopes", "-route", "approval") { self.app.buttons["deny"].tap() }
+        XCTAssertTrue(app.buttons["Never allow"].exists)
+        show("04d-approval-app", "approvalApp", "-route", "approval")
+        show("04e-approval-pc-only", "approvalPCOnly", "-route", "approval")
+        XCTAssertFalse(app.buttons["allow"].exists)
+        show("04f-approval-too-large", "approvalTooLarge", "-route", "approval")
+        show("04g-approval-low-light", "approvalLow", "-route", "approval", light: true)
+        show("04h-approval-not-sent", "approvalNotSent", "-route", "approval")
+        show("04i-approval-from-card", "approvalHigh") { self.app.buttons["open"].tap() }
+        XCTAssertTrue(app.buttons["allow"].waitForExistence(timeout: 5), "Open grows the card into the sheet")
+        show("04j-approval-largest-text", "approvalHigh", "-route", "approval", largest: true)
+    }
+
+    func testQuestionSheet() {
+        show("09-question-light", "questionChoice", "-route", "question", light: true)
+        show("09b-question-several", "questionSeveral", "-route", "question")
+        show("09c-question-text", "questionText", "-route", "question")
+        XCTAssertFalse(app.buttons["sendAnswer"].isEnabled, "nothing is written yet")
+        show("09d-question-form", "questionForm", "-route", "question")
+        show("09e-question-change", "questionChange", "-route", "question")
+        show("09f-question-unknown", "questionUnknown", "-route", "question")
+        show("09g-question-confirm", "questionConfirm", "-route", "question")
+    }
+
+    // MARK: Chat
+
+    func testChat() {
+        show("02-chat-dark", "chatStreaming")
+        show("02-chat-light", "chatStreaming", light: true)
+        show("02b-chat-diff-dark", "chatStreaming", "-steps", "s-4")
+        show("02c-chat-step-loading-dark", "chatStreaming", "-steps", "s-6")
+        show("02d-chat-step-detail", "chatStreaming", "-steps", "s-5")
+        show("02e-chat-thinking", "chatThinking")
+        show("02f-chat-step", "chatStep")
+        show("02g-chat-finished", "chatFinished")
+        show("02h-chat-failed", "chatFailed")
+        show("02i-chat-stopped", "chatStopped")
+        show("02j-chat-loading", "chatLoading")
+    }
+
+    func testChatStates() {
+        show("02k-chat-gone", "chatGone")
+        show("02l-chat-sending", "chatSending")
+        show("02m-chat-not-sent", "chatNotSent")
+        show("02n-chat-notice", "chatNotice")
+        show("02o-chat-long", "chatLong")
+        show("02p-chat-offline", "pcOffline") {
+            self.app.collectionViews.buttons.firstMatch.tap()
+            _ = self.app.buttons["sliders"].waitForExistence(timeout: 5)
+        }
+        show("02q-chat-largest-text", "chatFinished", largest: true)
+        show("02r-chat-scrolled-up", "chatStreaming") {
+            self.app.swipeDown()
+            self.app.swipeDown()
+        }
+        XCTAssertTrue(app.buttons["latest"].waitForExistence(timeout: 3), "scrolled up while a reply runs")
+    }
+
+    func testComposer() {
+        show("05-composer-running-dark", "chatStreaming", "-draft", "Skip the snapshot tests, they are slow")
+        XCTAssertTrue(app.buttons["queue"].exists && app.buttons["steer"].exists)
+        show("05b-composer-stress-dark", "chatQueued") {
+            self.app.descendants(matching: .any)["composer"].firstMatch.tap()
+            self.app.typeText("Skip the snapshot tests")
+        }
+        show("05c-stop-menu-dark", "chatStreaming") { self.app.buttons["stop"].tap() }
+        XCTAssertTrue(app.buttons["Stop after this step"].exists)
+        show("05d-stop-stopping", "chatStopping")
+        show("05e-composer-idle", "chatFinished", "-draft", "Now write the release note")
+        XCTAssertTrue(app.buttons["send"].isEnabled)
+        show("05f-composer-largest-text", "chatStreaming", "-draft", "Skip the snapshot tests", largest: true)
+    }
+
+    // MARK: Sheets
+
+    func testChatSheet() {
+        show("07-chat-settings-light", "settings", "-route", "settings", light: true)
+        show("07b-chat-settings-dark", "settings", "-route", "settings")
+        show("07c-permission-waiting", "permissionWaiting", "-route", "settings")
+        show("07d-compacting", "compacting", "-route", "settings")
+        show("07e-clear-asks", "settings", "-route", "settings") { self.app.buttons["Clear transcript"].tap() }
+        show("07f-access", "access", "-route", "settings") { self.app.buttons["row-Skills and tools"].tap() }
+        show("07g-rename", "settings", "-route", "settings") { self.app.buttons["row-Rename"].tap() }
+        show("08-helpers-dark", "helpers", "-route", "helpers") { self.app.buttons["helper-helper-1"].tap() }
+        show("08b-plan", "plan", "-route", "plan")
+        show("08c-plan-queued", "chatQueued", "-route", "plan")
+        show("08d-tool-detail", "toolDetail", "-route", "tool")
+    }
+
+    func testNewChat() {
+        show("06-new-chat-dark", "newChat", "-route", "new", "-draft", "Add a dark mode switch to Settings and remember the choice between launches")
+        show("06b-new-chat-shortcuts", "newChat", "-route", "new")
+        show("06c-new-chat-starting", "newChatStarting", "-route", "new", "-draft", "Add a dark mode switch")
+        show("06d-new-chat-light", "newChat", "-route", "new", light: true)
+    }
+
+    func testPC() {
+        show("17-pc-page-dark", "pcPage", "-route", "pc")
+        show("17b-pc-switch-account-dark", "pcPage", "-route", "pc") { self.app.buttons["account-claude"].tap() }
+        show("17c-usage-missing", "usageMissing", "-route", "pc")
+        show("17d-update-ready", "updateReady", "-route", "pc")
+        show("17e-updating", "updating", "-route", "pc")
+        show("17f-pc-light", "homeQuiet", "-route", "pc", light: true)
+        show("17g-defaults", "homeQuiet", "-route", "pc") { self.app.buttons["Defaults for new chats"].tap() }
+        show("17h-diagnostics", "homeQuiet", "-route", "pc") { self.app.buttons["Diagnostics"].tap() }
+        show("17i-unlink-asks", "homeQuiet", "-route", "pc") { self.app.buttons["Unlink this iPhone"].tap() }
+    }
+
+    func testLink() {
+        show("10-link-qr", "scanning")
+        show("10b-link-code-expired", "linkExpired")
+        show("10c-link-linked", "homeQuiet", "-route", "linked")
+        show("10d-link-removed-on-pc", "unlinkedOnPC")
+        show("10e-link-camera-off", "scanning", "-route", "camera")
+        show("10f-linking", "linking")
+        show("10g-link-waiting", "linkWaiting")
+        show("10h-link-not-apex", "linkNotApex")
+        show("10i-link-no-network", "linkNoNetwork")
+    }
+
+    // MARK: Helpers
+
+    /// Launches one state, does what is asked there, and keeps the picture.
+    private func show(
+        _ name: String, _ fixture: String, _ arguments: String..., light: Bool = false, largest: Bool = false,
+        settle: TimeInterval = 0.8, then act: () -> Void = {}
+    ) {
+        XCTContext.runActivity(named: name) { _ in
+            XCUIDevice.shared.appearance = light ? .light : .dark
+            app?.terminate()
+            app = XCUIApplication()
+            app.launchArguments = ["-fixture", fixture, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
+            if largest { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+            app.launch()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), name)
+            act()
+            if settle > 0 { Thread.sleep(forTimeInterval: settle) }
+            let picture = XCTAttachment(screenshot: app.screenshot())
+            picture.name = name
+            picture.lifetime = .keepAlways
+            add(picture)
+        }
     }
 }
