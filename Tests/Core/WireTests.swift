@@ -82,18 +82,23 @@ struct SealedFrameTests {
     init() throws {
         vectors = try Vectors.load()
         id = try vectors.channel
-        keys = ChannelKeys(shared: try vectors.vector("4_channel").hex("sharedXHex"), id: id)
+        let vector = try vectors.vector("4_channel")
+        keys = ChannelKeys(shared: try vector.hex("sharedXHex"), id: id, salts: try Self.salts(vector))
     }
 
-    /// The derivation is provisional: the desktop is adding a fresh value from each side to it. The
-    /// shared secrets themselves stay.
+    private static func salts(_ vector: Vector) throws -> ChannelSalts {
+        ChannelSalts(phone: try vector.string("phoneSalt"), pc: try vector.string("desktopSalt"))
+    }
+
     @Test(arguments: ["4_channel", "6_shared_secret_with_leading_zero"])
     func channelKeys(_ name: String) throws {
         let vector = try vectors.vector(name)
         let shared = try vector.hex("sharedXHex")
         #expect(shared.count == 32)
-        #expect(try ChannelKeys.secret(shared: shared, id: id) == vector.hex("channelSecretHex"))
-        let keys = ChannelKeys(shared: shared, id: id)
+        let salts = try Self.salts(vector)
+        #expect(ChannelSalts.isValid(salts.phone) && ChannelSalts.isValid(salts.pc))
+        #expect(try ChannelKeys.secret(shared: shared, id: id, salts: salts) == vector.hex("channelSecretHex"))
+        let keys = ChannelKeys(shared: shared, id: id, salts: salts)
         #expect(try keys.phoneToPC.bytes == vector.hex("phoneToDesktopKeyHex"))
         #expect(try keys.pcToPhone.bytes == vector.hex("desktopToPhoneKeyHex"))
     }
@@ -227,8 +232,8 @@ struct SealedFrameTests {
     }
 }
 
-/// Provisional: vectors 1, 2, 3 and 9 to 12 are the desktop's new link, notification and one-shot
-/// formats. If a byte changes, the file's version goes up and the loader refuses it.
+/// Provisional: vectors 1, 2, 3 and 9 to 13 are the desktop's new link, notification and one-shot
+/// formats, not yet run end to end against a relay. If a byte changes, the file's version goes up and the loader refuses it.
 @Suite("Provisional formats")
 struct ProvisionalVectorTests {
     let vectors: Vectors
@@ -284,9 +289,51 @@ struct ProvisionalVectorTests {
 
     @Test func pairProof() throws {
         let vector = try vectors.vector("3_pair_prove")
-        let bytes = Pairing.proofBytes(nonce: try vectors.id("nonce"), id: try vectors.channel)
+        let bytes = Pairing.proofBytes(nonce: try vectors.id("nonce"), id: try vectors.channel, salt: try vector.string("fields", "salt"))
         #expect(try bytes == vector.hex("signedText", "utf8Hex"))
         #expect(isSigned(bytes, by: phone.signingPublicKey, signature: try vector.bytes("proof")))
+    }
+
+    @Test func whatTheGrantTells() throws {
+        let grant = try JSONValue(parsing: vectors.vector("2_grant").string("opened"))
+        #expect(grant["desktopName"]?.string == #"Desk/PC "é""#)
+        #expect(grant["linkedAt"].plausibleTime == 1_799_999_940_000)
+    }
+
+    @Test func removalNotice() throws {
+        let vector = try vectors.vector("13_removal")
+        let notice = try #require(RemovalNotice(vector.json))
+        #expect(try RemovalNotice.signedBytes(keyID: notice.keyID, date: notice.date) == vector.hex("signedText", "utf8Hex"))
+        var link = SavedLink(
+            fingerprint: "f", relay: URL(string: "https://relay.invalid")!, bridgeID: "b", keys: phone.saved,
+            pcSigningKey: try vectors.pcKeys.signingPublicKey, linkedAt: 1_799_999_940_000
+        )
+        #expect(notice.isProof(for: phone.keyID, of: link))
+        #expect(!notice.isProof(for: "another", of: link))
+        link.linkedAt = notice.date
+        #expect(!notice.isProof(for: phone.keyID, of: link))
+        link.linkedAt = nil
+        #expect(!notice.isProof(for: phone.keyID, of: link))
+    }
+
+    @Test func relayPaths() throws {
+        for call in [RelayCall.challenge, .ticket, .link, .message] {
+            #expect(try "/" + RelayPaths.path(of: call) == vectors.value("relayPaths", call.rawValue).string)
+        }
+        #expect(try "/" + RelayPaths.socket == vectors.value("relayPaths", "socket").string)
+    }
+
+    /// Anyone can make a link, so its name is only a label and cannot dress up as more.
+    @Test func aNameInALinkIsOnlyALabel() throws {
+        let link = try vectors.vector("9_link").string("text")
+        let bare = String(link.prefix(upTo: try #require(link.range(of: "&n=")).lowerBound))
+        #expect(try LinkCode(bare).pcName == nil)
+        #expect(try LinkCode(bare + "&n=").pcName == nil)
+        #expect(try LinkCode(bare + "&n=%20%0A").pcName == nil)
+        #expect(try LinkCode(bare + "&n=%E2%80%AEStu%0Adio%E2%80%8B&later=1").pcName == "Studio")
+        #expect(try LinkCode(bare + "&n=" + String(repeating: "a", count: 300)).pcName?.count == 80)
+        #expect(try LinkCode(bare + "&n=a" + String(repeating: "%CC%81", count: 200)).pcName?.utf8.count == 401)
+        #expect(try LinkCode(link).fingerprint == LinkCode(bare).fingerprint)
     }
 
     @Test func linkCode() throws {
@@ -299,6 +346,7 @@ struct ProvisionalVectorTests {
         #expect(code.expiresAt == Date(timeIntervalSince1970: TimeInterval(try vector.int("expiresAtSeconds"))))
         #expect(try code.fingerprint == vector.string("fingerprint"))
         #expect(Pairing.fingerprint(signingKey: pc.signingPublicKey, exchangeKey: pc.exchangePublicKey) == code.fingerprint)
+        #expect(try code.pcName == vector.string("name"))
         #expect(try code.relayPart == vector.bytes("relayPart"))
         #expect(try code.relayPart.sha256.base64URL == vector.string("relayPartHash"))
         #expect(try code.desktopPart == vector.bytes("desktopPart"))

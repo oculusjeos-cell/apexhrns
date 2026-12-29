@@ -3,7 +3,7 @@ import Foundation
 /// What the engine hears from the connection, in order.
 enum LinkEvent: Sendable {
     case connecting
-    /// Proved. Ask for everything again: nothing from before counts.
+    /// The PC proved itself too. Ask for everything again: nothing from before counts.
     case ready
     case presence(isOnline: Bool)
     case message(Decoded)
@@ -28,9 +28,14 @@ enum LinkEvent: Sendable {
 @MainActor
 protocol PCLink: AnyObject {
     var onEvent: ((LinkEvent) -> Void)? { get set }
+    /// Reads the saved link, once. False when the phone cannot read it now, for example before the first
+    /// unlock. That is not the same as having none, and nothing is written over it.
+    func load() -> Bool
     var isLinked: Bool { get }
-    /// The linked PC's identity, to compare with a scanned code.
+    /// The identity of the PC whose link is kept, to compare with a scanned code. Also set after a removal
+    /// without proof: another PC's code would erase what is kept.
     var fingerprint: String? { get }
+    var pcName: String? { get }
     /// Why there is no link, when an earlier one was removed without proof.
     var removal: Refusal? { get }
     func connect()
@@ -66,9 +71,9 @@ final class SocketLink: PCLink {
     private let label: String
     private let now: @Sendable () -> Date
     private var saved: SavedLink?
+    private var isLoaded = false
     private var run: Task<Void, Never>?
     private var session: LinkSession?
-    private let book: CounterBook
     private var outbox: AsyncStream<JSONValue>.Continuation?
 
     init(
@@ -81,19 +86,34 @@ final class SocketLink: PCLink {
         self.label = label
         self.timing = timing
         self.now = now
-        saved = try? vault.load()
-        book = CounterBook(vault: vault)
+        _ = load()
+    }
+
+    func load() -> Bool {
+        if isLoaded { return true }
+        do {
+            saved = try vault.load()
+            isLoaded = true
+        } catch {
+            isLoaded = false
+        }
+        return isLoaded
     }
 
     /// The saved link, unless this phone was told it was removed.
     private var usable: SavedLink? { saved.flatMap { $0.removal == nil ? $0 : nil } }
 
     var isLinked: Bool { usable != nil }
-    var fingerprint: String? { usable?.fingerprint }
+    var fingerprint: String? { saved?.fingerprint }
+    var pcName: String? { saved?.pcName }
     var removal: Refusal? { saved?.removal.map { Refusal(code: .unlinked, text: $0) } }
 
     func connect() {
         guard run == nil else { return }
+        guard load() else {
+            onEvent?(.denied(.unreadable))
+            return
+        }
         guard let usable else {
             onEvent?(.notLinked)
             return
@@ -116,18 +136,24 @@ final class SocketLink: PCLink {
 
     func link(with code: LinkCode) {
         disconnect()
+        guard load() else {
+            onEvent?(.linking(.failed(Refusal.unreadable.text)))
+            return
+        }
         guard code.expiresAt > now() else {
             onEvent?(.linking(.expired))
             return
         }
         // The same keys again when this phone links to the same PC once more.
-        let keys = saved?.fingerprint == code.fingerprint ? saved?.keys : nil
-        guard let keys = keys ?? (try? SavedKeys.make()) else {
+        let known = saved?.fingerprint == code.fingerprint ? saved : nil
+        guard let keys = known?.keys ?? (try? SavedKeys.make()) else {
             onEvent?(.linking(.failed("This iPhone could not make its key.")))
             return
         }
         onEvent?(.linking(.linking))
-        start(SavedLink(fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys, channel: nil, pcName: nil), code: code)
+        start(SavedLink(
+            fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys, highestEpoch: known?.highestEpoch ?? 0
+        ), code: code)
     }
 
     func unlink() {
@@ -142,12 +168,10 @@ final class SocketLink: PCLink {
         keep(link)
     }
 
-    var pcName: String? { saved?.pcName }
-
     private func erase() {
         saved = nil
-        try? vault.save(nil as SavedLink?)
-        book.clear()
+        isLoaded = true
+        try? vault.save(nil)
     }
 
     // MARK: One connection after another
@@ -173,7 +197,9 @@ final class SocketLink: PCLink {
         var code = firstCode
         var wait = timing.firstRetry
         guard let keys = try? link.keys.open() else {
+            guard !Task.isCancelled else { return }
             onEvent?(.denied(Refusal(code: .other("bad-keys"), text: "This iPhone could not open its key. Link it again.")))
+            run = nil
             return
         }
 
@@ -182,13 +208,13 @@ final class SocketLink: PCLink {
             do {
                 let ticket = try await signIn.ticket(relay: link.relay, bridgeID: link.bridgeID, keys: keys, code: code)
                 try Task.checkCancellation()
+                guard ticket.channel.epoch >= link.highestEpoch else { throw RelayProblem.oldEpoch }
                 if let isOnline = ticket.isPCOnline { onEvent?(.presence(isOnline: isOnline)) }
                 let socket = try await transport.open(ticket, at: link.relay)
                 let machine = Handshake(
-                    id: ticket.channel, keys: keys, stored: link.channel, code: code, fingerprint: link.fingerprint, label: label,
-                    counters: book.all
+                    id: ticket.channel, keys: keys, stored: link.channel, code: code, fingerprint: link.fingerprint, label: label
                 )
-                let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, book: book, now: now)
+                let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, now: now)
                 guard !Task.isCancelled else {
                     await session.close()
                     return
@@ -205,8 +231,9 @@ final class SocketLink: PCLink {
                     case .link(let event): onEvent?(event)
                     case .store(let grant):
                         link.channel = grant.channel
-                        link.pcSigningKey = grant.pcSigningKey ?? link.pcSigningKey
+                        link.pcSigningKey = grant.pcSigningKey
                         link.pcName = grant.pcName ?? link.pcName
+                        link.linkedAt = grant.linkedAt
                         // A first link is saved only once the PC took the proof.
                         if code == nil { keep(link) }
                     case .forgetChannel:
@@ -214,13 +241,17 @@ final class SocketLink: PCLink {
                         if code == nil { keep(link) }
                     case .ready:
                         wait = timing.firstRetry
+                        // Not before: anyone can name an epoch, only the PC has its keys.
+                        let isNewEpoch = ticket.channel.epoch > link.highestEpoch
+                        link.highestEpoch = max(link.highestEpoch, ticket.channel.epoch)
                         if code != nil {
                             code = nil
                             let isSamePC = saved?.fingerprint == link.fingerprint
                             if isSamePC { link.pcName = link.pcName ?? saved?.pcName }
-                            link.linkedAt = now().milliseconds + ticket.clockOffset
                             keep(link)
                             onEvent?(.linked(isSamePC: isSamePC, pcName: link.pcName))
+                        } else if isNewEpoch {
+                            keep(link)
                         }
                         onEvent?(.ready)
                     case .denied(let denial):
@@ -317,6 +348,15 @@ final class SocketLink: PCLink {
     }
 }
 
+extension Refusal {
+    /// The saved link is there or not, but the phone cannot tell now.
+    static let unreadable = Refusal(code: .other("unreadable"), text: "This iPhone could not read its link. Unlock it and open Apex again.")
+}
+
+extension RelayProblem {
+    static let oldEpoch = RelayProblem(code: "old-epoch", text: "The connection to the PC is out of date. If this stays, remove the PC here and link it again.")
+}
+
 /// One socket's life. The actor makes "take the counter, seal, put on the wire" one step.
 actor LinkSession {
     struct Denial: Equatable, Sendable {
@@ -337,18 +377,15 @@ actor LinkSession {
     private var machine: Handshake
     private let offset: Int64
     private let timing: LinkTiming
-    private let book: CounterBook
     private let now: @Sendable () -> Date
     private var lastFrame: Date
     private var waitingSince: Date?
-    private var isSavingSoon = false
 
-    init(socket: any Socket, machine: Handshake, offset: Int64, timing: LinkTiming, book: CounterBook, now: @escaping @Sendable () -> Date) {
+    init(socket: any Socket, machine: Handshake, offset: Int64, timing: LinkTiming, now: @escaping @Sendable () -> Date) {
         self.socket = socket
         self.machine = machine
         self.offset = offset
         self.timing = timing
-        self.book = book
         self.now = now
         lastFrame = now()
         waitingSince = now()
@@ -356,30 +393,13 @@ actor LinkSession {
 
     private var relayNow: Int64 { now().milliseconds + offset }
 
-    /// Streaming brings many frames a second, so the counters are saved once a second and at the end.
-    private func keepCounters() {
-        guard let counters = machine.counters else { return }
-        book.note(counters)
-        guard !isSavingSoon else { return }
-        isSavingSoon = true
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            isSavingSoon = false
-            book.flush()
-        }
-    }
-
     /// Dropped when not proved: the engine sends again what matters after the next `ready`.
     func send(_ message: JSONValue) {
         guard let text = machine.seal(message, now: relayNow) else { return }
         socket.send(text)
-        keepCounters()
     }
 
-    func close() {
-        socket.close()
-        book.flush()
-    }
+    func close() { socket.close() }
 
     /// Ends when the socket does.
     func events() -> AsyncStream<Event> {
@@ -388,7 +408,6 @@ actor LinkSession {
             while let text = try? await socket.receive() {
                 for event in handle(text) { continuation.yield(event) }
             }
-            book.flush()
             continuation.finish()
         }
         let pinger = Task {
@@ -413,7 +432,6 @@ actor LinkSession {
 
     private func handle(_ text: String) -> [Event] {
         lastFrame = now()
-        defer { keepCounters() }
         return machine.receive(text, now: relayNow).compactMap { effect -> Event? in
             switch effect {
             case .send(let text):

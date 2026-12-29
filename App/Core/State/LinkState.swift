@@ -30,6 +30,10 @@ struct LinkState: Equatable, Sendable {
     /// It stays after a restart until a code is scanned or `unlink` is called, which erases what is left.
     var removal: Refusal?
 
+    /// The identity of the PC whose link this phone keeps, also one it was removed from without proof.
+    /// Compare it with `LinkCode.fingerprint` of a scanned or opened code. Nil means no PC at all.
+    var fingerprint: String?
+
     static let notLinked = LinkState(phase: .notLinked)
     var isLive: Bool { phase == .live }
 }

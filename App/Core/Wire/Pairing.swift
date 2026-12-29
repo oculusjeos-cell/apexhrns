@@ -10,8 +10,11 @@ enum Pairing {
         ]).data
     }
 
-    static func proofBytes(nonce: String, id: ChannelID) -> Data {
-        JSONValue.array(["apex/mobile-device-proof/v2", .string(nonce), .string(id.clientID), .int(id.epoch), .string(id.desktopDeviceID)]).data
+    /// `salt` is the phone's fresh value for the keys of this connection.
+    static func proofBytes(nonce: String, id: ChannelID, salt: String) -> Data {
+        JSONValue.array([
+            "apex/mobile-device-proof/v3", .string(nonce), .string(id.clientID), .int(id.epoch), .string(id.desktopDeviceID), .string(salt),
+        ]).data
     }
 
     static func grantKey(shared: Data, requestID: String) -> SymmetricKey {
@@ -64,7 +67,8 @@ enum PairingError: Error {
     case badGrant
 }
 
-/// What the code on the PC's screen says. Provisional, like the bytes above.
+/// What the code on the PC's screen says. Reading one starts nothing, so a screen can show and compare it
+/// before `AppActions.link(with:)`. Provisional, like the bytes above.
 struct LinkCode: Equatable, Sendable {
     var relay: URL
     var bridgeID: String
@@ -72,6 +76,8 @@ struct LinkCode: Equatable, Sendable {
     var expiresAt: Date
     /// Ties the PC that answers to the PC that showed the code.
     var fingerprint: String
+    /// Only to show: nothing proves it.
+    var pcName: String?
 
     enum Problem: Error, Equatable {
         case notAnApexCode
@@ -100,6 +106,15 @@ struct LinkCode: Equatable, Sendable {
         self.secret = secret
         self.expiresAt = Date(timeIntervalSince1970: TimeInterval(seconds))
         self.fingerprint = fingerprint
+        pcName = values["n"].flatMap(Self.label)
+    }
+
+    /// A name from outside, safe to put into a sentence: one line, no characters that hide or turn text.
+    static func label(_ name: String) -> String? {
+        let visible = name.unicodeScalars.filter { ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
+        let label = String(String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespaces).prefix(80))
+        // One "character" can carry endless marks.
+        return label.isEmpty || label.utf8.count > 1_000 ? nil : label
     }
 
     /// The half the relay may see.

@@ -18,7 +18,7 @@ struct StateTests {
         }
     }
 
-    @Test func homeCountsChatsAndNotAsks() {
+    @Test func homeCountsWhatWaitsAndWhatRuns() {
         let store = Fixture.homeBusy.store(now: now)
         #expect(store.summary == HomeSummary(needYou: 2, working: 1, helpers: 7, ready: 1))
         #expect(store.activeChats.map(\.id) == ["chat-tax", "chat-import", "chat-docs"])
@@ -68,5 +68,41 @@ struct StateTests {
         #expect(chat.folderName == "storefront")
         chat.folderPath = "/work/storefront"
         #expect(chat.folderName == "storefront")
+    }
+}
+
+/// The files themselves. Their protection is iOS's work and only shows on a phone.
+@Suite("Files on the phone")
+struct FileCacheTests {
+    private let folder = URL.temporaryDirectory.appending(path: "apexhrns-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    @Test func comesBackAsItWas() throws {
+        let cache = FileCache(folder: folder)
+        defer { cache.removeAll() }
+        #expect(cache.state() == nil)
+        #expect(cache.transcript("a") == nil)
+        var state = SavedState(pcName: "Studio", chats: [Chat(id: "a", title: "")])
+        state.drafts = ["a": Draft(text: "half a tho")]
+        try cache.save(state)
+        #expect(cache.state() == state)
+
+        // An ID from outside never picks the file.
+        let name = "../../a/\u{e9}"
+        let transcript = SavedTranscript(id: name, entries: [Entry(id: "e", role: .user, date: Date(timeIntervalSince1970: 0))], plan: [], isComplete: true)
+        try cache.save(transcript)
+        #expect(cache.transcript(name) == transcript)
+        #expect(cache.transcript("a") == nil)
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "chats").path(percentEncoded: false))
+        #expect(files.count == 1)
+        cache.removeTranscript(name)
+        #expect(cache.transcript(name) == nil)
+
+        state.version = 0
+        try cache.save(state)
+        #expect(cache.state() == nil)
+        try Data("{".utf8).write(to: folder.appending(path: "state.json"))
+        #expect(cache.state() == nil)
+        cache.removeAll()
+        #expect(!FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)))
     }
 }

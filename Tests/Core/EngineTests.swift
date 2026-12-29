@@ -222,6 +222,41 @@ struct EngineConnectionTests {
         #expect(rig.store.chats.isEmpty)
     }
 
+    /// Removed without proof, the old PC's keys and chats are still here. Another PC would erase them.
+    @Test func anotherPCAsksFirstAlsoAfterAnUnprovenRemoval() {
+        let link = ScriptedLink()
+        link.isLinked = false
+        link.removal = Refusal(code: .unlinked, text: "Gone")
+        link.pcName = "Studio"
+        let store = AppStore()
+        let engine = Engine(store: store, link: link, cache: MemoryCache())
+        #expect(store.link.fingerprint == "this-pc")
+        engine.link(with: code("b"))
+        #expect(store.replacement == LinkReplacement(currentPC: "Studio"))
+        #expect(link.codes.isEmpty)
+        engine.confirmReplace()
+        #expect(link.codes.count == 1)
+    }
+
+    @Test func nothingIsLostWhileThePhoneCannotReadItsLink() {
+        let first = Rig.live()
+        first.engine.didEnterBackground()
+        let link = ScriptedLink()
+        link.isReadable = false
+        let store = AppStore()
+        let engine = Engine(store: store, link: link, cache: first.cache)
+        engine.didBecomeActive()
+        #expect(store.link.phase == .refused(.unreadable))
+        #expect(link.connects == 0)
+        engine.link(with: code("b"))
+        #expect(link.codes.isEmpty)
+        link.isReadable = true
+        engine.didBecomeActive()
+        #expect(store.chats.map(\.id) == ["c1"])
+        #expect(store.link.phase == .connecting)
+        #expect(link.connects == 1)
+    }
+
     @Test func theSamePCLinksAgainWithoutAsking() {
         let rig = Rig.live()
         rig.link.fingerprint = Data(repeating: 97, count: 32).base64URL
@@ -321,7 +356,7 @@ struct EngineConnectionTests {
         link.removal = nil
         engine.receive(.linked(isSamePC: true, pcName: "Studio"))
         #expect(store.chats.map(\.id) == ["c1"])
-        #expect(store.link == LinkState(phase: .connecting, pcName: "Studio", lastHeard: store.link.lastHeard))
+        #expect(store.link == LinkState(phase: .connecting, pcName: "Studio", lastHeard: store.link.lastHeard, fingerprint: "this-pc"))
         #expect(store.linking == .scanning)
     }
 
@@ -824,16 +859,35 @@ struct EngineAskTests {
         #expect(rig.link.sent.isEmpty)
         rig.engine.answer(approval, .deny)
         #expect(rig.link.last("approval.answer")?["decision"]?.string == "deny")
+        #expect(rig.link.last("approval.answer")?["shownInFull"] == nil)
     }
 
-    /// Provisional: see `ScopeNames`.
     @Test func widerAnswersOnlyWhenOffered() throws {
         let (rig, approval) = try waiting()
         rig.engine.answer(approval, .allow(.always))
         #expect(rig.link.sent.isEmpty)
         let (other, offered) = try waiting(Rig.approval(more: ["scopes": ["once", "always"]]))
         other.engine.answer(offered, .allow(.always))
-        #expect(other.link.last("approval.answer")?["scope"]?.string == "always")
+        let always = try #require(other.link.last("approval.answer"))
+        #expect(always["scope"]?.string == "always")
+        #expect(always["decision"]?.string == "allow")
+        #expect(always["shownInFull"]?.bool == true)
+        #expect(always["digest"]?.string == "d1")
+    }
+
+    /// The PC's third choice is a no that lasts. It must never go out as an allow.
+    @Test func neverIsANo() throws {
+        let (rig, approval) = try waiting(Rig.approval(more: ["scopes": ["once", "never"], "desktopOnly": true]))
+        rig.engine.answer(approval, .allow(.never))
+        let sent = try #require(rig.link.last("approval.answer"))
+        #expect(sent["decision"]?.string == "deny")
+        #expect(sent["scope"]?.string == "never")
+        #expect(sent["shownInFull"]?.bool == true)
+        result(rig, ok: true)
+        #expect(rig.store.approval("p1")?.phase == .ended(.denied, by: .phone))
+        let (cut, half) = try waiting(Rig.approval(more: ["scopes": ["once", "never"], "complete": false]))
+        cut.engine.answer(half, .allow(.never))
+        #expect(cut.link.last("approval.answer") == nil)
     }
 
     @Test func theRingKeepsItsWholeLength() throws {
@@ -851,7 +905,7 @@ struct EngineAskTests {
         rig.board([Rig.approval(left: .null, chat: .null)], more: 3)
         #expect(rig.store.moreApprovals == 3)
         #expect(rig.store.approval("p1")?.deadline == nil)
-        #expect(rig.store.summary.needYou == 1)
+        #expect(rig.store.summary.needYou == 4)
         #expect(rig.store.asks.count == 1)
     }
 

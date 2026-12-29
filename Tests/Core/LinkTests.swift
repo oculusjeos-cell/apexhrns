@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 @testable import ApexHRNS
 
@@ -17,7 +18,15 @@ private final class Ears {
     }
 
     var readies: Int { events.count { if case .ready = $0 { true } else { false } } }
-    var messages: [Decoded] { events.compactMap { if case .message(let message) = $0 { message } else { nil } } }
+    /// Without the greeting every connection starts with.
+    var messages: [Decoded] {
+        events.compactMap { event in
+            guard case .message(let message) = event else { return nil }
+            if case .hello = message.message { return nil }
+            return message
+        }
+    }
+    var denials: [Refusal] { events.compactMap { if case .denied(let refusal) = $0 { refusal } else { nil } } }
     var refusals: [FrameRefusal] { events.compactMap { if case .refused(let reason) = $0 { reason } else { nil } } }
     var linked: [Bool] { events.compactMap { if case .linked(let isSamePC, _) = $0 { isSamePC } else { nil } } }
     var names: [String?] { events.compactMap { event -> String?? in if case .linked(_, let name) = event { .some(name) } else { nil } } }
@@ -54,14 +63,17 @@ struct LinkTests {
 
     @Test func firstLinkThenLaterConnections() async throws {
         pc.name = " Studio "
+        pc.linkedAt = 1_800_000_000_000
         let (link, ears) = try await linked()
         #expect(ears.linked == [false])
         #expect(ears.names == ["Studio"])
         #expect(link.isLinked)
         #expect(link.fingerprint == pc.fingerprint)
-        let saved = try #require(vault.load())
+        let saved = try #require(vault.content)
         #expect(saved.channel?.desktopExchangeKey == pc.keys.exchangePublicKey)
         #expect(saved.pcSigningKey == pc.keys.signingPublicKey)
+        #expect(saved.linkedAt == 1_800_000_000_000)
+        #expect(saved.highestEpoch == 7)
         link.send(["t": "one", "id": "1"])
         link.send(["t": "two", "id": "2"])
         #expect(await eventually { pc.types == ["one", "two"] })
@@ -113,53 +125,148 @@ struct LinkTests {
         link.disconnect()
     }
 
-    // MARK: Old frames
+    // MARK: One set of keys per connection
 
-    /// The same channel keys come back on every connection and after a new grant, so an old frame would
-    /// still open. Only the saved counter keeps it out.
+    /// The relay keeps what it carried. None of it may open again, on this socket or a later one.
     @Test(arguments: [false, true])
-    func anOldFrameStaysOldAfterARestart(withNewGrant: Bool) async throws {
-        let (link, ears) = try await linked()
-        let first = try #require(pc.sealed(["t": "old.one"]))
-        let second = try #require(pc.sealed(["t": "old.two"]))
-        pc.plain(first.json)
-        pc.plain(second.json)
-        #expect(await eventually { ears.messages.count == 2 })
-        link.disconnect()
-        #expect(await eventually { vault.loadCounters().first?.lastAccepted == second.counter })
+    func anOldFrameNeverOpensAgain(afterRestart: Bool) async throws {
+        var (link, ears) = try await linked()
+        let old = try #require(pc.sealed(["t": "old"]))
+        pc.plain(old.json)
+        #expect(await eventually { ears.messages.count == 1 })
+        pc.plain(old.json)
+        #expect(await eventually { ears.refusals == [.replayed] })
 
-        pc.rejectsNextProof = withNewGrant
-        let later = phone()
-        let laterEars = Ears(later)
-        later.connect()
-        #expect(await eventually { laterEars.readies == 1 })
-        #expect(requests() == (withNewGrant ? 2 : 1))
-        pc.plain(first.json)
-        pc.plain(second.json)
-        #expect(await eventually { laterEars.refusals == [.rollback, .replayed] })
-        #expect(laterEars.messages.isEmpty)
+        // It comes first, so its counter is as good as any. Only the new keys keep it out.
+        pc.greets = false
+        if afterRestart {
+            link.disconnect()
+            link = phone()
+            ears = Ears(link)
+            link.connect()
+        } else {
+            pc.askForProof()
+        }
+        #expect(await eventually { pc.frames.count { $0.contains(#""pair.prove""#) } == 2 })
+        let before = (ears.readies, ears.messages.count)
+        pc.plain(old.json)
+        #expect(await eventually { ears.refusals.last == .authFailed })
+        #expect(ears.readies == before.0)
+        #expect(ears.messages.count == before.1)
         pc.say(["t": "fresh"])
-        #expect(await eventually { laterEars.messages.count == 1 })
-        later.disconnect()
+        #expect(await eventually { ears.messages.count == before.1 + 1 })
+        #expect(ears.readies == before.0 + 1)
+        #expect(requests() == 1)
+        link.disconnect()
     }
 
-    @Test func savedCountersNeverGoBack() {
-        let vault = MemoryVault()
-        let book = CounterBook(vault: vault)
-        book.note(ChannelCounters(tag: "a", lastSent: 10, lastAccepted: 20))
-        book.note(ChannelCounters(tag: "a", lastSent: 5, lastAccepted: 30))
-        #expect(vault.loadCounters().isEmpty)
-        book.flush()
-        #expect(vault.loadCounters() == [ChannelCounters(tag: "a", lastSent: 10, lastAccepted: 30)])
-        #expect(CounterBook(vault: vault).all == book.all)
-        // Other links do not push out the one in use.
-        for tag in ["b", "c", "d"] { book.note(ChannelCounters(tag: tag, lastSent: 1, lastAccepted: 1)) }
-        book.note(ChannelCounters(tag: "a", lastSent: 0, lastAccepted: 0))
-        book.note(ChannelCounters(tag: "e", lastSent: 1, lastAccepted: 1))
-        #expect(book.all.count == CounterBook.limit)
-        #expect(book.all.contains(ChannelCounters(tag: "a", lastSent: 10, lastAccepted: 30)))
-        book.clear()
-        #expect(vault.loadCounters().isEmpty)
+    @Test func aNewValueForEveryProof() async throws {
+        let (link, ears) = try await linked()
+        pc.askForProof()
+        #expect(await eventually { ears.readies == 2 })
+        let salts = pc.frames.compactMap { (try? JSONValue(parsing: $0)).flatMap { $0["t"]?.string == "pair.prove" ? $0["salt"]?.string : nil } }
+        #expect(salts.count == 2)
+        #expect(Set(salts).count == 2)
+        #expect(salts.allSatisfy(ChannelSalts.isValid))
+        link.disconnect()
+    }
+
+    /// `pair.ready` comes in clear, so anyone on the way could have written it.
+    @Test func connectedOnlyOnceASealedFrameOpened() async throws {
+        pc.greets = false
+        let link = phone()
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { pc.frames.contains { $0.contains(#""pair.prove""#) } })
+        link.send(["t": "too.early", "id": "1"])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ears.readies == 0)
+        #expect(vault.content == nil)
+        pc.say(["t": "ready", "app": "apex", "version": "4.2.0"])
+        #expect(await eventually { ears.readies == 1 })
+        #expect(vault.content != nil)
+        link.send(["t": "now", "id": "2"])
+        #expect(await eventually { pc.types == ["now"] })
+        link.disconnect()
+    }
+
+    @Test(arguments: ["", "short", String(repeating: "?", count: 43)])
+    func aPCWithoutItsHalfIsNoPC(salt: String) async throws {
+        pc.salt = salt
+        let link = phone()
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.events.contains { if case .ignored("pair.ready") = $0 { true } else { false } } })
+        #expect(ears.readies == 0)
+        link.disconnect()
+    }
+
+    // MARK: Epochs
+
+    @Test func anOlderEpochIsRefused() async throws {
+        let (link, ears) = try await linked()
+        link.disconnect()
+        pc.epoch = 6
+        link.connect()
+        #expect(await eventually { !ears.denials.isEmpty })
+        #expect(ears.denials.first?.code == .other("old-epoch"))
+        #expect(ears.readies == 1)
+        #expect(pc.connections == 1)
+        // A code of the same PC does not get around it.
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.linking.last == .failed(RelayProblem.oldEpoch.text) })
+        #expect(link.isLinked)
+        link.disconnect()
+
+        pc.epoch = 9
+        link.connect()
+        #expect(await eventually { ears.readies == 2 })
+        #expect(vault.content?.highestEpoch == 9)
+        link.disconnect()
+    }
+
+    /// The relay names the epoch. Only one the PC proved counts, or the relay could lock the phone out.
+    @Test func anEpochNobodyProvedIsNotKept() async throws {
+        let (link, ears) = try await linked()
+        link.disconnect()
+        pc.epoch = 4_000_000_000
+        pc.denial = ("not-ready", "Wait")
+        link.connect()
+        #expect(await eventually { pc.connections > 1 })
+        link.disconnect()
+        #expect(vault.content?.highestEpoch == 7)
+        pc.epoch = 7
+        pc.denial = nil
+        link.connect()
+        #expect(await eventually { ears.readies == 2 })
+        link.disconnect()
+    }
+
+    // MARK: A phone that cannot read what it saved
+
+    @Test func unreadableIsNotEmpty() async throws {
+        let (first, _) = try await linked()
+        first.disconnect()
+        let kept = vault.content, writes = vault.writes
+        vault.lock(true)
+        let link = phone()
+        let ears = Ears(link)
+        #expect(!link.load())
+        #expect(!link.isLinked)
+        link.connect()
+        #expect(ears.denials == [.unreadable])
+        link.link(with: try LinkCode(pc.code))
+        #expect(ears.linking == [.failed(Refusal.unreadable.text)])
+        link.rename(pc: "Other")
+        #expect(pc.connections == 1)
+        #expect(vault.writes == writes)
+
+        vault.lock(false)
+        link.connect()
+        #expect(await eventually { ears.readies == 1 })
+        #expect(vault.content == kept)
+        #expect(requests() == 1)
+        link.disconnect()
     }
 
     // MARK: Refusals
@@ -171,7 +278,7 @@ struct LinkTests {
         link.link(with: try LinkCode(pc.code))
         #expect(await eventually { ears.linking.last == .failed("This is not the PC you linked.") })
         #expect(!link.isLinked)
-        #expect(vault.load() == nil)
+        #expect(vault.content == nil)
     }
 
     @Test func anExpiredCodeIsNotEvenTried() throws {
@@ -185,13 +292,13 @@ struct LinkTests {
 
     @Test func aLinkThatFailsLeavesTheOldOne() async throws {
         let (link, ears) = try await linked()
-        let before = vault.load()
+        let before = vault.content
         pc.denial = ("link-used", "Used")
         ears.onEach = { [pc] event in if case .linking(.expired) = event { pc.denial = nil } }
         link.link(with: try LinkCode(pc.code))
         #expect(await eventually { ears.readies == 2 })
         #expect(ears.linking.contains(.expired))
-        #expect(vault.load() == before)
+        #expect(vault.content == before)
         link.disconnect()
     }
 
@@ -208,20 +315,47 @@ struct LinkTests {
         link.disconnect()
     }
 
+    /// The PC pairs six phones a minute at most. Asking again at once would keep it busy for good.
+    @Test func aBusyPCIsAskedLessAndLess() async throws {
+        pc.denial = ("busy", "Busy")
+        var timing = LinkTiming()
+        timing.firstRetry = 0.1
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, label: "Test phone", timing: timing)
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        try await Task.sleep(for: .milliseconds(1_000))
+        #expect((2...6).contains(pc.connections))
+        #expect(requests() <= pc.connections)
+        pc.denial = nil
+        #expect(await eventually { ears.readies == 1 })
+        link.disconnect()
+    }
+
+    /// A PC that says no to every proof, for example an older one, gets one new pairing per connection.
+    @Test func aProofThatNeverCountsIsNoLoop() async throws {
+        pc.rejectsProofs = true
+        let link = phone()
+        let ears = Ears(link)
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.linking.last == .failed("device proof was rejected") })
+        #expect(requests() == 2)
+        #expect(pc.connections == 1)
+    }
+
     // MARK: Removal
 
     /// The relay can say it, but it is not trusted to destroy anything.
     @Test func theRelaysWordOnlyStopsReconnecting() async throws {
         let (link, ears) = try await linked()
-        let before = try #require(vault.load())
+        let before = try #require(vault.content)
         pc.signInProblem = RelayProblem(code: "unlinked", text: "This phone was unlinked on the PC.")
         pc.drop()
         #expect(await eventually { ears.removals == [false] })
         #expect(!link.isLinked)
-        #expect(link.fingerprint == nil)
+        #expect(link.fingerprint == pc.fingerprint)
         #expect(link.removal?.text == "This phone was unlinked on the PC.")
-        #expect(vault.load()?.keys == before.keys)
-        #expect(vault.load()?.channel == before.channel)
+        #expect(vault.content?.keys == before.keys)
+        #expect(vault.content?.channel == before.channel)
 
         pc.signInProblem = nil
         let restarted = phone()
@@ -236,36 +370,65 @@ struct LinkTests {
         restarted.link(with: try LinkCode(pc.code))
         #expect(await eventually { restartedEars.linked == [true] })
         #expect(restarted.removal == nil)
-        #expect(vault.load()?.keys == before.keys)
+        #expect(vault.content?.keys == before.keys)
         restarted.disconnect()
     }
 
-    enum Notice: CaseIterable { case none, someoneElses, old, real }
+    enum Notice: CaseIterable { case none, someoneElses, anotherPhones, old, sameTime, real }
+    enum Way: CaseIterable { case pairing, socket, relay }
 
-    /// Provisional: see `RemovalNotice`.
-    @Test(arguments: Notice.allCases)
-    func onlyThePCsSignatureErases(notice: Notice) async throws {
+    @Test(arguments: Notice.allCases, Way.allCases)
+    func onlyThePCsSignatureErases(notice: Notice, way: Way) async throws {
+        // The PC's clock is an hour behind the phone's. Only the PC's own two times are compared.
+        let linkedAt = pc.clock() - 3_600_000
+        pc.linkedAt = linkedAt
         let (link, ears) = try await linked()
-        let now = pc.clock() + 1_000
-        pc.removal = switch notice {
+        let sent: JSONValue? = switch notice {
         case .none: nil
-        case .someoneElses: try pc.removalNotice(at: now, by: SoftwareKeys())
-        case .old: try pc.removalNotice(at: now - 86_400_000)
-        case .real: try pc.removalNotice(at: now)
+        case .someoneElses: try pc.removalNotice(at: linkedAt + 1, by: SoftwareKeys())
+        case .anotherPhones: try pc.removalNotice(at: linkedAt + 1, for: SoftwareKeys().keyID)
+        case .old: try pc.removalNotice(at: linkedAt - 1)
+        case .sameTime: try pc.removalNotice(at: linkedAt)
+        case .real: try pc.removalNotice(at: linkedAt + 1)
         }
-        pc.denial = ("unlinked", "Gone")
-        pc.askForProof()
+        try remove(sent, way)
         #expect(await eventually { ears.removals == [notice == .real] })
-        #expect((vault.load() == nil) == (notice == .real))
-        #expect(vault.loadCounters().isEmpty || notice != .real)
+        #expect((vault.content == nil) == (notice == .real))
+        // What is kept still belongs to that PC, so another PC's code has to ask first.
+        #expect((link.fingerprint == nil) == (notice == .real))
         #expect(!link.isLinked)
+    }
+
+    private func remove(_ notice: JSONValue?, _ way: Way) throws {
+        var fields: [String: JSONValue] = ["code": "unlinked"]
+        if let notice { fields[RemovalNotice.key] = notice }
+        switch way {
+        case .pairing:
+            pc.removal = notice
+            pc.denial = ("unlinked", "Gone")
+            pc.askForProof()
+        case .socket:
+            pc.plain(.object(fields.merging(["t": "deauth", "reason": "unlinked"]) { $1 }))
+        case .relay:
+            pc.signInProblem = RelayProblem(code: "unlinked", text: "Gone", removal: RemovalNotice(.object(fields)))
+            pc.drop()
+        }
+    }
+
+    /// An older PC does not say when it linked the phone. Then no notice can be told from an old one.
+    @Test func withoutTheTimeOfTheLinkNothingIsErased() async throws {
+        let (_, ears) = try await linked()
+        try remove(try pc.removalNotice(at: pc.clock() + 1_000), .socket)
+        #expect(await eventually { ears.removals == [false] })
+        #expect(vault.content != nil)
     }
 
     @Test func removingItHereErases() async throws {
         let (link, _) = try await linked()
         link.unlink()
-        #expect(vault.load() == nil)
+        #expect(vault.content == nil)
         #expect(!link.isLinked)
+        #expect(link.fingerprint == nil)
         #expect(link.removal == nil)
     }
 }
@@ -349,6 +512,59 @@ struct QuickAnswerTests {
         )
     }
 
+    private static func quick(_ relay: ScriptedRelay, _ vault: MemoryVault) -> QuickAnswer {
+        QuickAnswer(line: DirectLine(relay: relay, vault: vault, pause: .zero))
+    }
+
+    /// Nothing leaves the phone for an Allow that the person could not read in full.
+    @Test func allowNeedsTheWholeRequest() async {
+        let relay = ScriptedRelay { _, _ in ["ok": false, "code": "not-delivered"] }
+        let quick = Self.quick(relay, MemoryVault(link))
+        for (digest, shown) in [("d1", false), (nil, true), ("", true)] as [(String?, Bool)] {
+            #expect(await quick.answer("p1", allow: true, digest: digest, shownInFull: shown) == .refused(code: "incomplete", text: nil))
+        }
+        #expect(relay.calls.isEmpty)
+        #expect(await quick.answer("p1", allow: false, digest: nil, shownInFull: false) == .notDelivered)
+    }
+
+    /// Only a sealed reply can be a yes, and "not delivered" is only said when it is certain.
+    @Test(arguments: [
+        (["not-delivered"], .notDelivered), (["unlinked"], .notDelivered), (["no-answer", "rate-limited"], .notConfirmed),
+        ([nil, "not-delivered"], .notConfirmed), (["message-reused"], .notConfirmed), (["clock", "not-delivered"], .notDelivered),
+    ] as [([String?], QuickAnswer.Result)])
+    func whatTheRelaySays(codes: [String?], expected: QuickAnswer.Result) async throws {
+        let left = Mutex(codes)
+        let relay = ScriptedRelay { _, _ in
+            guard let code = left.withLock({ $0.count > 1 ? $0.removeFirst() : $0[0] }) else { throw RelayProblem.network }
+            return ["ok": false, "code": .string(code), "now": .int(Date.now.milliseconds + 200_000)]
+        }
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true) == expected)
+        if codes.first == "clock" {
+            let times = relay.calls.compactMap { $0.1["ts"]?.int }
+            #expect(times.count == 2)
+            #expect(times[1] - times[0] > 190_000)
+        }
+    }
+
+    @Test func offlineIsCertain() async {
+        let relay = ScriptedRelay { _, _ in throw RelayProblem.offline }
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true) == .notDelivered)
+        #expect(relay.calls.count == 3)
+    }
+
+    @Test func aRelayCannotSayYes() async {
+        let relay = ScriptedRelay { _, _ in ["ok": true, "outcome": "allowed"] }
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true) == .notConfirmed)
+    }
+
+    @Test func beforeTheFirstUnlockNothingIsSent() async {
+        let relay = ScriptedRelay { _, _ in ["ok": true] }
+        let vault = MemoryVault(link)
+        vault.lock(true)
+        #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true) == .notDelivered)
+        #expect(relay.calls.isEmpty)
+    }
+
     /// What the PC sends back for this request.
     private static func reply(_ json: JSONValue, pc: SoftwareKeys, phone: Data, _ fields: [String: JSONValue]) throws -> JSONValue {
         func bytes(_ key: String) -> Data { json[key]?.string.flatMap { Data(base64URL: $0) } ?? Data() }
@@ -368,7 +584,7 @@ struct QuickAnswerTests {
     private func answer(_ fields: [String: JSONValue]) async throws -> QuickAnswer.Result {
         let pc = pc, phone = try link.keys.open().exchangePublicKey
         let relay = ScriptedRelay { _, json in try Self.reply(json, pc: pc, phone: phone, fields) }
-        return await QuickAnswer(relay: relay, vault: MemoryVault(link)).answer("p1", allow: true, digest: "d1")
+        return await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true)
     }
 
     @Test func whatThePCSays() async throws {
@@ -378,17 +594,17 @@ struct QuickAnswerTests {
         #expect(try await answer(["ok": false, "code": "desktop-only", "error": "At the PC"]) == .refused(code: "desktop-only", text: "At the PC"))
     }
 
-    @Test func theSameMessageGoesTwiceAtMost() async throws {
+    @Test func theSameMessageGoesAgainAFewTimes() async throws {
         let relay = ScriptedRelay { _, _ in ["ok": false, "code": "no-answer"] }
-        #expect(await QuickAnswer(relay: relay, vault: MemoryVault(link)).answer("p1", allow: false, digest: "d1") == .notConfirmed)
-        #expect(relay.calls.count == 2)
-        #expect(relay.calls[0].1 == relay.calls[1].1)
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: false, digest: "d1", shownInFull: true) == .notConfirmed)
+        #expect(relay.calls.count == 3)
+        #expect(relay.calls.allSatisfy { $0.1 == relay.calls[0].1 })
     }
 
     @Test func aReplyFromSomeoneElseIsNoYes() async throws {
         let phone = try link.keys.open().exchangePublicKey
         let relay = ScriptedRelay { _, json in try Self.reply(json, pc: SoftwareKeys(), phone: phone, ["ok": true]) }
-        #expect(await QuickAnswer(relay: relay, vault: MemoryVault(link)).answer("p1", allow: true, digest: "d1") == .notConfirmed)
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true) == .notConfirmed)
     }
 
     @Test func aPhoneThatIsNotLinkedAsksNobody() async {
@@ -396,7 +612,7 @@ struct QuickAnswerTests {
         var removed = link
         removed.removal = "Gone"
         for vault in [MemoryVault(), MemoryVault(removed)] {
-            #expect(await QuickAnswer(relay: relay, vault: vault).answer("p1", allow: true, digest: "d1") == .notLinked)
+            #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true) == .notLinked)
         }
         #expect(relay.calls.isEmpty)
     }

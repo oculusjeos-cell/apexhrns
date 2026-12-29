@@ -24,17 +24,23 @@ struct ChannelID: Equatable, Codable, Sendable {
     func deviceID(of side: Side) -> String { side == .phone ? clientID : desktopDeviceID }
 }
 
+/// The fresh random value from each side that goes into the keys of one connection, as it is written on
+/// the wire. The keys never come back, so a frame of an earlier connection never opens again.
+struct ChannelSalts: Equatable, Sendable {
+    var phone: String
+    var pc: String
+
+    static func make() -> String { Data.random(32).base64URL }
+    static func isValid(_ salt: String) -> Bool { salt.utf8.count == 43 && Data(base64URL: salt)?.count == 32 }
+}
+
 struct ChannelKeys: Sendable {
     let phoneToPC: SymmetricKey
     let pcToPhone: SymmetricKey
-    /// Names exactly these keys without giving them away. Counters are saved under it.
-    let tag: String
 
-    /// `shared` is the 32-byte x coordinate of the two exchange keys. Everything the keys depend on
-    /// goes through `secret`. Provisional: a fresh value from each side is about to join it.
-    init(shared: Data, id: ChannelID) {
-        let secret = Self.secret(shared: shared, id: id)
-        tag = Data(HMAC<SHA256>.authenticationCode(for: Data("counters".utf8), using: SymmetricKey(data: secret))).hex
+    /// `shared` is the 32-byte x coordinate of the two exchange keys.
+    init(shared: Data, id: ChannelID, salts: ChannelSalts) {
+        let secret = Self.secret(shared: shared, id: id, salts: salts)
         func key(_ side: Side) -> SymmetricKey {
             HKDF<SHA256>.deriveKey(
                 inputKeyMaterial: SymmetricKey(data: secret), salt: Data("epoch:\(id.epoch)".utf8),
@@ -45,8 +51,10 @@ struct ChannelKeys: Sendable {
         pcToPhone = key(.pc)
     }
 
-    static func secret(shared: Data, id: ChannelID) -> Data {
-        let message = JSONValue.array(["apex/mobile-device-channel/v2", .string(id.clientID), .int(id.epoch), .string(id.desktopDeviceID)]).data
+    static func secret(shared: Data, id: ChannelID, salts: ChannelSalts) -> Data {
+        let message = JSONValue.array([
+            "apex/mobile-device-channel/v3", .string(id.clientID), .int(id.epoch), .string(id.desktopDeviceID), .string(salts.phone), .string(salts.pc),
+        ]).data
         return Data(HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: shared)))
     }
 
@@ -129,12 +137,13 @@ enum FrameRefusal: String, Error, Sendable {
 
 /// Seals and opens for one side. A value on purpose: whoever owns it takes the counter, seals and
 /// sends in one step. Two frames sent out of counter order make the PC drop this phone.
+/// It lives as long as its keys: one connection. Within that its counters only grow.
 struct SecureChannel: Sendable {
     static let lifetime: Int64 = 60_000
 
     let id: ChannelID
     let side: Side
-    let keys: ChannelKeys
+    private let keys: ChannelKeys
     private(set) var lastSent: Int64
     private(set) var lastAccepted: Int64
 
@@ -146,7 +155,7 @@ struct SecureChannel: Sendable {
         self.lastAccepted = lastAccepted
     }
 
-    /// `now` is milliseconds by the relay's clock. Counters follow the clock, so they still grow after a reinstall.
+    /// `now` is milliseconds by the relay's clock. Counters follow the clock, as the desktop's do.
     mutating func seal(_ plaintext: Data, operationID: String?, now: Int64, iv: Data = .random(12)) throws -> SealedFrame {
         let counter = max(lastSent + 1, now * 1_000)
         var frame = SealedFrame(

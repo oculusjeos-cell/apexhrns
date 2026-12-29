@@ -157,20 +157,17 @@ final class AppStore {
 
     var summary: HomeSummary {
         let waiting = waitingDeadlines
-        let hasLoneAsk = approvals.contains { $0.isOpen && chat($0.chatID) == nil }
-            || questions.contains { $0.isOpen && chat($0.chatID) == nil }
         var summary = HomeSummary()
+        summary.needYou = approvals.count(where: \.isOpen) + questions.count(where: \.isOpen) + max(0, moreApprovals)
         for chat in chats {
             summary.helpers += chat.runningHelpers
-            if waiting[chat.id] != nil {
-                summary.needYou += 1
-            } else if chat.isWorking {
+            if waiting[chat.id] != nil { continue }
+            if chat.isWorking {
                 summary.working += 1
             } else if chat.failure == nil, isUnread(chat) {
                 summary.ready += 1
             }
         }
-        if hasLoneAsk || (moreApprovals > 0 && summary.needYou == 0) { summary.needYou += 1 }
         return summary
     }
 

@@ -18,8 +18,11 @@ struct RelayProblem: Error, Equatable, Sendable {
     var now: Int64?
     /// Comes with `unlinked` when the PC itself said so.
     var removal: RemovalNotice?
+    /// False when the request certainly never left the phone.
+    var mayHaveArrived = true
 
     static let network = RelayProblem(code: "network")
+    static let offline = RelayProblem(code: "network", mayHaveArrived: false)
     static let badReply = RelayProblem(code: "bad-reply")
 }
 
@@ -74,14 +77,9 @@ struct DeviceSignIn: SignIn {
         do { reply = try await relay.call(call, body, at: url) } catch let problem as RelayProblem { throw problem } catch { throw RelayProblem.network }
         guard reply["ok"]?.bool == true else {
             guard let code = reply["code"]?.string else { throw RelayProblem.badReply }
-            throw RelayProblem(code: code, text: reply["error"]?.string ?? "", now: Self.relayTime(reply["now"]), removal: RemovalNotice(reply))
+            throw RelayProblem(code: code, text: reply["error"]?.string ?? "", now: reply["now"].plausibleTime, removal: RemovalNotice(reply))
         }
         return reply
-    }
-
-    /// The relay is not trusted: a time outside the years 2020 to 2100 is none, so no sum with it can overflow.
-    static func relayTime(_ value: JSONValue?) -> Int64? {
-        value?.int.flatMap { (1_577_836_800_000...4_102_444_800_000).contains($0) ? $0 : nil }
     }
 
     static func read(_ reply: JSONValue, clientID: String, sentAt: Int64, receivedAt: Int64) throws -> Ticket {
@@ -89,7 +87,7 @@ struct DeviceSignIn: SignIn {
               let epoch = reply["epoch"]?.int, (1...4_294_967_295).contains(epoch),
               let desktop = reply["desktopDeviceId"]?.string, desktop.wholeMatch(of: #/[A-Za-z0-9._\-]{8,128}/#) != nil,
               reply["phoneDeviceId"]?.string == clientID,
-              let relayNow = reply["now"] == nil ? relayTime(reply["expiresAt"]).map({ $0 - 30_000 }) : relayTime(reply["now"])
+              let relayNow = reply["now"] == nil ? reply["expiresAt"].plausibleTime.map({ $0 - 30_000 }) : reply["now"].plausibleTime
         else { throw RelayProblem.badReply }
         let offset = clockOffset(relayNow: relayNow, sentAt: sentAt, receivedAt: receivedAt)
         guard abs(offset) <= maxOffset else { throw RelayProblem(code: "clock", now: relayNow) }
@@ -116,6 +114,10 @@ enum RelayPaths {
 /// The real calls, over HTTPS.
 struct URLSessionRelay: RelayCalls {
     static let maxReply = 1_048_576
+    /// No connection was ever made.
+    private static let unsent: Set<URLError.Code> = [
+        .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff,
+    ]
 
     var session: URLSession = .shared
 
@@ -131,9 +133,21 @@ struct URLSessionRelay: RelayCalls {
                 data.append(byte)
                 guard data.count <= Self.maxReply else { throw RelayProblem.badReply }
             }
-        } catch let problem as RelayProblem { throw problem } catch { throw RelayProblem.network }
+        } catch let problem as RelayProblem {
+            throw problem
+        } catch let error as URLError where Self.unsent.contains(error.code) {
+            throw RelayProblem.offline
+        } catch { throw RelayProblem.network }
         guard let reply = try? JSONValue(parsing: data) else { throw RelayProblem.badReply }
         return reply
+    }
+}
+
+extension JSONValue? {
+    /// Milliseconds since 1970, from someone who is not trusted. A time outside the years 2020 to 2100 is
+    /// none, so no sum with it can overflow.
+    var plausibleTime: Int64? {
+        self?.int.flatMap { (1_577_836_800_000...4_102_444_800_000).contains($0) ? $0 : nil }
     }
 }
 

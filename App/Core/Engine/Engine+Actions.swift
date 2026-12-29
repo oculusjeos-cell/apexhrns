@@ -9,9 +9,14 @@ extension Engine: AppActions {
             store.linking = .notAnApexCode
             return
         }
+        guard isLinkReadable() else {
+            store.linking = .failed(Refusal.unreadable.text)
+            return
+        }
+        // Also when the kept link is not in use: linking another PC erases it.
         if let current = link.fingerprint, current != code.fingerprint {
             otherPC = code
-            store.replacement = LinkReplacement(currentPC: store.link.pcName)
+            store.replacement = LinkReplacement(currentPC: store.link.pcName ?? link.pcName)
             return
         }
         cancelReplace()
@@ -32,13 +37,14 @@ extension Engine: AppActions {
     func unlink() {
         link.unlink()
         forgetPC()
+        store.link.fingerprint = nil
         store.linking = .scanning
     }
 
     // MARK: Being on screen
 
     func didBecomeActive() {
-        guard link.isLinked else { return }
+        guard isLinkReadable(), link.isLinked else { return }
         if store.link.phase == .live { store.link.phase = .connecting }
         link.connect()
     }
@@ -230,7 +236,8 @@ extension Engine: AppActions {
     func answer(_ approval: Approval, _ decision: Approval.Decision) {
         guard let index = store.approvals.firstIndex(where: { $0.id == approval.id }), store.approvals[index].isOpen else { return }
         if case .sending = store.approvals[index].phase { return }
-        var fields: [String: JSONValue] = ["approvalId": .string(approval.id)]
+        var fields: [String: JSONValue] = ["approvalId": .string(approval.id), "decision": decision.isYes ? "allow" : "deny"]
+        if !approval.digest.isEmpty { fields["digest"] = .string(approval.digest) }
         if case .allow(let scope) = decision {
             // What was read must be what waits now. The PC checks the same again.
             guard store.approvals[index].digest == approval.digest else {
@@ -238,13 +245,11 @@ extension Engine: AppActions {
                 store.approvals[index].phase = .notSent(decision, ActionFailure(.changed))
                 return
             }
-            guard store.approvals[index].canAllow, store.approvals[index].scopes.contains(scope) else { return }
-            fields["decision"] = "allow"
-            fields["digest"] = .string(approval.digest)
+            // Never says no to this app from now on, so it works where Allow does not. It too needs all of the request read.
+            guard store.approvals[index].scopes.contains(scope), decision.isYes ? store.approvals[index].canAllow : store.approvals[index].shownInFull
+            else { return }
+            fields["shownInFull"] = true
             if scope != .once { fields[ScopeNames.chosen] = .string(ScopeNames.name(of: scope)) }
-        } else {
-            fields["decision"] = "deny"
-            if !approval.digest.isEmpty { fields["digest"] = .string(approval.digest) }
         }
         if let offline {
             store.approvals[index].phase = .notSent(decision, offline)

@@ -12,6 +12,10 @@ final class AppCore {
         self.actions = actions
     }
 
+    /// Answers from a notification, also when iOS starts the app for it in the background. Needs no
+    /// `AppCore` and no connection.
+    static let quickAnswer = QuickAnswer(line: DirectLine(relay: URLSessionRelay(), vault: KeychainVault()))
+
     /// Reads the saved link and the last known state at once. Nothing connects before `actions.didBecomeActive()`.
     /// Without a link the store is empty and `store.link.phase` is `.notLinked`.
     static func live() -> AppCore {

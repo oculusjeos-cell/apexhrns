@@ -366,9 +366,11 @@ extension Entry {
 
     fileprivate mutating func roll(back textLength: Int, thinking thinkingLength: Int, steps stepCount: Int) {
         text = text.cut(to: textLength)
-        thinking?.text = thinking?.text.cut(to: thinkingLength) ?? ""
-        thinking?.isLive = false
-        if thinking?.text.isEmpty == true { thinking = nil }
+        if var kept = thinking {
+            kept.text = kept.text.cut(to: thinkingLength)
+            kept.isLive = false
+            thinking = kept.text.isEmpty ? nil : kept
+        }
         steps = Array(steps.prefix(stepCount))
     }
 }

@@ -1,2 +1,2 @@
 Test vectors for the phone protocol, made by the desktop from throwaway keys.
-phone-protocol-v1.json: version 1, desktop commit e70e7ae3711f5161301140c7d021e2489e1fa3d3. Copied, never edited here.
+phone-protocol-v1.json: version 3, desktop commit 9625c1cbde8c92a7048c930a2e0c6c47e81e4f5a. Copied, never edited here.

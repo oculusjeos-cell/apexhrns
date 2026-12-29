@@ -1,8 +1,68 @@
 import Foundation
 
-/// Answers one permission request without a connection: from a notification or the lock screen,
-/// where there is no time to pair. One sealed, signed message goes out and one sealed reply comes back.
-/// Provisional like `OneShotRequest`.
+/// One sealed, signed message to the PC and its sealed reply, with no connection: for a notification or a
+/// Live Activity, where there is no time to pair. Provisional like `OneShotRequest`.
+struct DirectLine: Sendable {
+    enum Outcome: Equatable, Sendable {
+        /// The PC's own words, opened with this phone's key. Only this can be a success.
+        case reply(JSONValue)
+        /// It did not reach the PC, so nothing happened there.
+        case notDelivered
+        /// It may have reached the PC.
+        case notConfirmed
+        case notLinked
+    }
+
+    let relay: any RelayCalls
+    let vault: any LinkVault
+    var now: @Sendable () -> Date = { .now }
+    var tries = 3
+    var pause: Duration = .seconds(1)
+
+    func send(_ payload: JSONValue) async -> Outcome {
+        let saved: SavedLink?
+        // Before the first unlock the keys cannot be read, and nothing is sent.
+        do { saved = try vault.load() } catch { return .notDelivered }
+        guard let saved, saved.removal == nil, let channel = saved.channel else { return .notLinked }
+        guard let keys = try? saved.keys.open() else { return .notDelivered }
+        func seal(at time: Int64) -> OneShotRequest? {
+            try? OneShotRequest(payload, bridgeID: saved.bridgeID, keys: keys, desktopExchangeKey: channel.desktopExchangeKey, now: time)
+        }
+
+        guard var request = seal(at: now().milliseconds) else { return .notDelivered }
+        var mayHaveArrived = false
+        var hasSetClock = false
+        for attempt in 0..<tries {
+            if attempt > 0 { try? await Task.sleep(for: pause) }
+            // The same message again acts once on the PC, and brings the reply that got lost.
+            let answer: JSONValue
+            do { answer = try await relay.call(.message, request.json, at: saved.relay) } catch {
+                if (error as? RelayProblem)?.mayHaveArrived != false { mayHaveArrived = true }
+                continue
+            }
+            if answer["ok"]?.bool == true {
+                if let reply = answer["reply"], let opened = request.open(reply: reply, keys: keys, desktopExchangeKey: channel.desktopExchangeKey) {
+                    return .reply(opened)
+                }
+                return .notConfirmed
+            }
+            switch answer["code"]?.string {
+            case nil, "no-answer", "message-reused":
+                mayHaveArrived = true
+            case "clock" where !mayHaveArrived && !hasSetClock:
+                let phone = now().milliseconds
+                guard let time = answer["now"].plausibleTime, abs(time - phone) <= DeviceSignIn.maxOffset, let again = seal(at: time) else { return .notDelivered }
+                hasSetClock = true
+                request = again
+            default:
+                return mayHaveArrived ? .notConfirmed : .notDelivered
+            }
+        }
+        return mayHaveArrived ? .notConfirmed : .notDelivered
+    }
+}
+
+/// Answers one permission request from a notification or the lock screen.
 struct QuickAnswer: Sendable {
     enum Result: Equatable, Sendable {
         case done(Approval.Outcome?)
@@ -11,38 +71,30 @@ struct QuickAnswer: Sendable {
         case changed
         /// The PC wants this one answered at the PC, or could not take it from here.
         case refused(code: String?, text: String?)
-        /// Nothing came back. The same `OneShotRequest` can be sent again and acts once.
+        /// The PC was not reached. Nothing was allowed or denied.
+        case notDelivered
+        /// It was sent and nobody knows what became of it. The request may still wait.
         case notConfirmed
         case notLinked
     }
 
-    let relay: any RelayCalls
-    let vault: any LinkVault
-    var now: @Sendable () -> Date = { .now }
+    let line: DirectLine
 
-    /// Never offer the wider scopes here: they need the whole input on screen.
-    func answer(_ approval: Approval.ID, allow: Bool, digest: String) async -> Result {
-        guard let link = try? vault.load(), link.removal == nil, let channel = link.channel, let keys = try? link.keys.open() else { return .notLinked }
-        let payload: JSONValue = [
-            "type": "approval.answer", "approvalId": .string(approval), "decision": .string(allow ? "allow" : "deny"), "digest": .string(digest),
+    /// Allow needs the whole request on screen and its digest, so without them nothing is sent.
+    /// Only once or deny: the wider answers need the app.
+    func answer(_ approval: Approval.ID, allow: Bool, digest: String?, shownInFull: Bool) async -> Result {
+        let digest = digest.flatMap { $0.isEmpty ? nil : $0 }
+        guard !allow || (shownInFull && digest != nil) else { return .refused(code: "incomplete", text: nil) }
+        var payload: [String: JSONValue] = [
+            "type": "approval.answer", "approvalId": .string(approval), "decision": allow ? "allow" : "deny", "scope": "once", "shownInFull": .bool(shownInFull),
         ]
-        guard let request = try? OneShotRequest(
-            payload, bridgeID: link.bridgeID, keys: keys, desktopExchangeKey: channel.desktopExchangeKey, now: now().milliseconds
-        ) else { return .notLinked }
-
-        for attempt in 0..<2 {
-            guard let answer = try? await relay.call(.message, request.json, at: link.relay) else { continue }
-            if answer["ok"]?.bool == true, let reply = answer["reply"],
-               let opened = request.open(reply: reply, keys: keys, desktopExchangeKey: channel.desktopExchangeKey) {
-                return Self.read(opened)
-            }
-            let code = answer["code"]?.string
-            // The PC may have acted and its reply got lost. Asking again is safe and tells.
-            if attempt == 0, code == "no-answer" { continue }
-            if code == "no-answer" || code == nil { return .notConfirmed }
-            return .refused(code: code, text: answer["error"]?.string)
+        if let digest { payload["digest"] = .string(digest) }
+        return switch await line.send(.object(payload)) {
+        case .reply(let reply): Self.read(reply)
+        case .notDelivered: .notDelivered
+        case .notConfirmed: .notConfirmed
+        case .notLinked: .notLinked
         }
-        return .notConfirmed
     }
 
     static func read(_ reply: JSONValue) -> Result {
@@ -61,21 +113,4 @@ struct QuickAnswer: Sendable {
         case let code: return .refused(code: code, text: reply["error"]?.string)
         }
     }
-}
-
-/// What the PC needs to notify this phone. It travels inside a sealed frame, never through the relay in clear.
-struct PushRegistration: Equatable, Sendable {
-    var installID: String
-    /// Apple's token for this install.
-    var token: Data
-    /// Opens what the PC seals into a notification.
-    var notifyKeyID: String
-    var notifyKey: Data
-}
-
-/// The desktop has no message for this yet, so there is only a fake behind it.
-@MainActor
-protocol PushRegistrar: AnyObject {
-    func register(_ registration: PushRegistration)
-    func unregister()
 }

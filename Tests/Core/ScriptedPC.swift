@@ -5,7 +5,7 @@ import Foundation
 /// A desktop and its relay, in memory. It pairs and seals like the real one, writes down what it is
 /// asked, and says only what a test tells it to say.
 final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
-    let id: ChannelID
+    private(set) var id: ChannelID
     let keys = SoftwareKeys()
     let bridgeID = String(repeating: "ab", count: 32)
 
@@ -23,17 +23,25 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     var isOnline = true
     var signInProblem: RelayProblem?
     var denial: (code: String?, reason: String)?
-    /// Pretend the phone's proof is unknown, once.
+    /// Pretend the phone's proof is unknown, once or always.
     var rejectsNextProof = false
+    var rejectsProofs = false
+    /// The PC sends its first messages right behind `pair.ready`.
+    var greets = true
+    /// What it puts into the keys, instead of a fresh value.
+    var salt: String?
     /// Sign the grant with a key that is not in the code.
     var isImpostor = false
-    /// Newer desktops tell their name in the grant.
+    /// Newer desktops tell their name and the time in the grant.
     var name: String?
+    var linkedAt: Int64?
+    var epoch: Int64 { didSet { id.epoch = epoch } }
     /// The PC's signed notice, which the relay passes on with a refusal.
     var removal: JSONValue?
     let clock: @Sendable () -> Int64
 
     init(epoch: Int64 = 7, phone: String = "", clock: @escaping @Sendable () -> Int64 = { Date.now.milliseconds }) {
+        self.epoch = epoch
         id = ChannelID(clientID: phone, epoch: epoch, desktopDeviceID: "desktop-scripted-1")
         self.clock = clock
     }
@@ -55,8 +63,8 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     func forgetPhone() { lock.withLock { knownPhone = nil } }
 
     /// What this PC signs when it removes the phone.
-    func removalNotice(at date: Int64, by signer: SoftwareKeys? = nil) throws -> JSONValue {
-        let keyID = String(lock.withLock { phoneID }.dropFirst(3))
+    func removalNotice(at date: Int64, by signer: SoftwareKeys? = nil, for keyID: String? = nil) throws -> JSONValue {
+        let keyID = keyID ?? String(lock.withLock { phoneID }.dropFirst(3))
         let signature = try (signer ?? keys).sign(RemovalNotice.signedBytes(keyID: keyID, date: date))
         return ["phoneKeyId": .string(keyID), "at": .int(date), "signature": .string(signature.base64URL)]
     }
@@ -148,7 +156,8 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
             "desktopExchangePublicKey": .string(signer.exchangePublicKey.base64URL),
             "desktopSigningPublicKey": .string(signer.signingPublicKey.base64URL), "identityProof": .string(proof.base64URL),
         ]
-        if let name { grant[Grant.nameKey] = .string(name) }
+        if let name { grant["desktopName"] = .string(name) }
+        if let linkedAt { grant["linkedAt"] = .int(linkedAt) }
         let iv = Data.random(12)
         guard let sealed = try? Pairing.sealGrant(JSONValue.object(grant).data, iv: iv, key: Pairing.grantKey(shared: shared, requestID: requestID), requestID: requestID)
         else { return }
@@ -158,24 +167,24 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
 
     private func answer(proof json: JSONValue) {
         if let denial { return deny(denial.code, denial.reason) }
-        guard !rejectsNextProof, let knownPhone,
-              isSigned(Pairing.proofBytes(nonce: nonce, id: channelID), by: knownPhone.signing, signature: bytes(json, "proof")),
+        let phoneSalt = json["salt"]?.string ?? ""
+        guard !rejectsNextProof, !rejectsProofs, let knownPhone, ChannelSalts.isValid(phoneSalt),
+              isSigned(Pairing.proofBytes(nonce: nonce, id: channelID, salt: phoneSalt), by: knownPhone.signing, signature: bytes(json, "proof")),
               let shared = try? keys.sharedSecret(with: knownPhone.exchange)
         else {
             rejectsNextProof = false
             return deny(nil, "device proof was rejected")
         }
-        channel = SecureChannel(
-            id: channelID, keys: ChannelKeys(shared: shared, id: channelID), side: .pc,
-            lastSent: channel?.lastSent ?? 0, lastAccepted: channel?.lastAccepted ?? 0
-        )
-        plain(["v": 1, "t": "pair.ready", "clientId": .string(phoneID), "nonce": .string(nonce)])
+        let salt = salt ?? ChannelSalts.make()
+        channel = SecureChannel(id: channelID, keys: ChannelKeys(shared: shared, id: channelID, salts: ChannelSalts(phone: phoneSalt, pc: salt)), side: .pc)
+        plain(["v": 1, "t": "pair.ready", "clientId": .string(phoneID), "nonce": .string(nonce), "salt": .string(salt)])
+        if greets { say(["t": "ready", "app": "apex", "version": "4.2.0"]) }
     }
 
     private func deny(_ code: String?, _ reason: String) {
         var frame: [String: JSONValue] = ["v": 1, "t": "pair.denied", "clientId": .string(phoneID), "nonce": .string(nonce), "reason": .string(reason)]
         if let code { frame["code"] = .string(code) }
-        if let removal { frame["removal"] = removal }
+        if let removal { frame[RemovalNotice.key] = removal }
         plain(.object(frame))
     }
 
@@ -218,13 +227,32 @@ final class ScriptedSocket: Socket, @unchecked Sendable {
 final class MemoryVault: LinkVault, @unchecked Sendable {
     private let lock = NSLock()
     private var link: SavedLink?
-    private var counters: [ChannelCounters] = []
+    /// Like the keychain before the first unlock.
+    private var isLocked = false
+    private var writeCount = 0
+
+    struct Locked: Error {}
 
     init(_ link: SavedLink? = nil) { self.link = link }
-    func load() -> SavedLink? { lock.withLock { link } }
-    func save(_ link: SavedLink?) { lock.withLock { self.link = link } }
-    func loadCounters() -> [ChannelCounters] { lock.withLock { counters } }
-    func save(_ counters: [ChannelCounters]) { lock.withLock { self.counters = counters } }
+    /// What is there, whether the app could read it or not.
+    var content: SavedLink? { lock.withLock { link } }
+    var writes: Int { lock.withLock { writeCount } }
+    func lock(_ isLocked: Bool) { lock.withLock { self.isLocked = isLocked } }
+
+    func load() throws -> SavedLink? {
+        try lock.withLock {
+            if isLocked { throw Locked() }
+            return link
+        }
+    }
+
+    func save(_ link: SavedLink?) throws {
+        try lock.withLock {
+            writeCount += 1
+            if isLocked { throw Locked() }
+            self.link = link
+        }
+    }
 }
 
 /// A connection for engine tests: no socket, no sealing. It keeps what was sent, in order.
@@ -239,8 +267,10 @@ final class ScriptedLink: PCLink {
     private(set) var disconnects = 0
     private(set) var reconnects = 0
     private(set) var codes: [LinkCode] = []
-    private(set) var pcName: String?
+    var pcName: String?
+    var isReadable = true
 
+    func load() -> Bool { isReadable }
     func connect() { connects += 1 }
     func disconnect() { disconnects += 1 }
     func reconnect() { reconnects += 1 }
@@ -286,12 +316,4 @@ func eventually(_ limit: TimeInterval = 10, _ condition: () -> Bool) async -> Bo
         try? await Task.sleep(for: .milliseconds(5))
     }
     return true
-}
-
-/// The desktop has no message for this yet. Keeps the last registration, as the PC would.
-@MainActor
-final class ScriptedPush: PushRegistrar {
-    private(set) var current: PushRegistration?
-    func register(_ registration: PushRegistration) { current = registration }
-    func unregister() { current = nil }
 }

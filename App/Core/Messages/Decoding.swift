@@ -509,7 +509,7 @@ private extension Approval.Scope {
     }
 }
 
-/// How the wider answers are called on the wire. Provisional: the desktop has not settled its names.
+/// How the wider answers are called on the wire.
 enum ScopeNames {
     /// On a waiting request: what may be answered.
     static let offered = "scopes"

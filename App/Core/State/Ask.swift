@@ -76,8 +76,12 @@ struct Approval: Identifiable, Equatable, Sendable {
     }
 
     enum Decision: Hashable, Sendable {
+        /// `.allow(.never)` is the PC's third choice for an app: no, now and from now on.
         case allow(Scope)
         case deny
+
+        /// Whether this lets the tool run.
+        var isYes: Bool { self == .allow(.once) || self == .allow(.always) }
     }
 
     /// Whether an Allow button may exist at all. Where it may stand is the screen's rule.

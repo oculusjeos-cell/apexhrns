@@ -67,6 +67,7 @@ final class Engine {
     /// A scanned code of another PC, until the person decides.
     var otherPC: LinkCode?
     private var noticeCount = 0
+    private var isRestored = false
     private var ticker: Task<Void, Never>?
     private var savedAt: Date
 
@@ -84,7 +85,7 @@ final class Engine {
         self.now = now
         self.newID = newID
         savedAt = now()
-        restore()
+        _ = isLinkReadable()
         link.onEvent = { [weak self] in self?.receive($0) }
     }
 
@@ -157,6 +158,7 @@ final class Engine {
             }
             store.linking = .scanning
             store.link.removal = nil
+            store.link.fingerprint = link.fingerprint
             if let pcName { store.link.pcName = pcName }
             if store.link.pcName == nil {
                 // The link screen names the PC. Its name comes with its first messages, if this desktop sends one.
@@ -168,6 +170,7 @@ final class Engine {
             forgetPC(erasing: isProven)
             store.linking = .scanning
             store.link.removal = refusal
+            store.link.fingerprint = link.fingerprint
         }
     }
 
@@ -397,8 +400,21 @@ final class Engine {
 
     // MARK: Keeping
 
+    /// False while the phone cannot read its link. Nothing is shown as lost then, and nothing is saved.
+    func isLinkReadable() -> Bool {
+        if isRestored { return true }
+        guard link.load() else {
+            store.link = LinkState(phase: .refused(.unreadable))
+            return false
+        }
+        restore()
+        return true
+    }
+
     private func restore() {
+        isRestored = true
         store.link = link.isLinked ? LinkState(phase: .connecting) : LinkState(phase: .notLinked, removal: link.removal)
+        store.link.fingerprint = link.fingerprint
         guard link.isLinked, let saved = cache.state() else { return }
         store.link.pcName = saved.pcName
         store.link.apexVersion = saved.apexVersion

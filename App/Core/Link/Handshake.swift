@@ -7,24 +7,14 @@ struct StoredChannel: Equatable, Codable, Sendable {
     var desktopExchangeKey: Data
 }
 
-/// What the PC's grant told.
+/// What the PC's grant told. The PC signed the key it is sealed with, so all of it is the PC's word.
 struct Grant: Equatable, Sendable {
-    /// Where the PC puts its name. Provisional: the desktop has not settled it.
-    static let nameKey = "desktopName"
-
     var channel: StoredChannel
     /// Checked against the fingerprint in the code.
-    var pcSigningKey: Data?
+    var pcSigningKey: Data
     var pcName: String?
-}
-
-/// How far the counters of one set of channel keys got. The same keys come back on the next connection,
-/// and after a new grant too, so this is saved and only ever grows: an old frame stays old.
-struct ChannelCounters: Equatable, Codable, Sendable {
-    /// `ChannelKeys.tag`
-    var tag: String
-    var lastSent: Int64
-    var lastAccepted: Int64
+    /// When the PC linked this phone, in milliseconds by the PC's clock.
+    var linkedAt: Int64?
 }
 
 /// The phone's side of one socket, without the socket: text in, effects out, in order.
@@ -36,7 +26,8 @@ struct Handshake {
         case store(Grant)
         /// The saved channel is void. A new pairing follows by itself.
         case forgetChannel
-        /// Proved. Everything the phone knew about live changes starts over.
+        /// The first sealed frame opened, so the PC is there and has the same keys. Everything the phone
+        /// knew about live changes starts over.
         case ready
         case denied(code: String?, reason: String, removal: RemovalNotice? = nil)
         case presence(isOnline: Bool)
@@ -59,38 +50,37 @@ struct Handshake {
     let id: ChannelID
     private let keys: any DeviceKeys
     private let code: LinkCode?
-    /// The PC this phone was linked to. A grant from any other is refused.
-    private let fingerprint: String?
+    /// The PC this phone is or will be linked to. A grant from any other is refused.
+    private let fingerprint: String
     private let label: String
     private var stored: StoredChannel?
     private var nonce: String?
     private var attempt: Attempt?
+    /// This connection's half of the next keys.
+    private var salt: String?
+    /// There once the PC took the proof. Nothing goes out through it before a frame came in.
     private var channel: SecureChannel?
     private(set) var isReady = false
-    /// Of the channel in use.
-    private(set) var counters: ChannelCounters?
-    private let known: [ChannelCounters]
+    private var hasAskedAgain = false
 
-    init(id: ChannelID, keys: any DeviceKeys, stored: StoredChannel?, code: LinkCode?, fingerprint: String?, label: String, counters: [ChannelCounters] = []) {
+    init(id: ChannelID, keys: any DeviceKeys, stored: StoredChannel?, code: LinkCode?, fingerprint: String, label: String) {
         self.id = id
         self.keys = keys
         self.code = code
         self.fingerprint = code?.fingerprint ?? fingerprint
         self.label = label
-        known = counters
         self.stored = stored?.id == id && code == nil ? stored : nil
     }
 
     /// The sealed text, or nil while the PC has not accepted this phone's proof.
     mutating func seal(_ message: JSONValue, now: Int64) -> String? {
         guard isReady else { return nil }
-        defer { noteCounters() }
         return try? channel?.seal(message.data, operationID: message["id"]?.string, now: now).json.text
     }
 
     mutating func receive(_ text: String, now: Int64) -> [Effect] {
         guard let frame = try? JSONValue(parsing: text), frame.object != nil else { return [.refused(.badShape)] }
-        if frame["ciphertext"] != nil, frame["t"] == nil { return [open(frame, now: now)] }
+        if frame["ciphertext"] != nil, frame["t"] == nil { return open(frame, now: now) }
         guard let type = frame["t"]?.string else { return [.ignored("untyped")] }
 
         switch type {
@@ -98,12 +88,17 @@ struct Handshake {
             guard let desktop = frame["desktop"]?.string else { return [.ignored(type)] }
             return [.presence(isOnline: desktop == "online")]
         case "pong": return [.pong]
-        case "deauth": return [.deauthorized(frame["reason"]?.string ?? "")]
+        case "deauth":
+            let reason = frame["reason"]?.string ?? ""
+            guard reason == "unlinked" else { return [.deauthorized(reason)] }
+            return [.denied(code: reason, reason: "This phone was unlinked on the PC.", removal: RemovalNotice(frame))]
         case "toast": return [frame["code"]?.string == "frame-too-large" ? .tooLarge : .ignored(type)]
         case "pair.nonce":
             guard let nonce = frame["nonce"]?.string, !nonce.isEmpty else { return [.ignored(type)] }
             self.nonce = nonce
             isReady = false
+            channel = nil
+            salt = nil
             attempt = nil
             return stored == nil ? request() : prove()
         case "pair.challenge", "pair.grant", "pair.ready", "pair.denied":
@@ -111,7 +106,7 @@ struct Handshake {
             switch type {
             case "pair.challenge": return challenge(frame)
             case "pair.grant": return grant(frame)
-            case "pair.ready": return ready()
+            case "pair.ready": return ready(frame)
             default: return denied(frame)
             }
         default: return [.ignored("plain.\(type.prefix(40))")]
@@ -120,15 +115,17 @@ struct Handshake {
 
     // MARK: Steps
 
-    private mutating func open(_ json: JSONValue, now: Int64) -> Effect {
-        guard isReady, channel != nil else { return .ignored("sealed before ready") }
-        guard let frame = SealedFrame(json) else { return .refused(.badShape) }
-        defer { noteCounters() }
+    private mutating func open(_ json: JSONValue, now: Int64) -> [Effect] {
+        guard channel != nil else { return [.ignored("sealed before ready")] }
+        guard let frame = SealedFrame(json) else { return [.refused(.badShape)] }
         do throws(FrameRefusal) {
-            guard let message = try channel?.open(frame, now: now) else { return .refused(.badShape) }
-            return .message(message)
+            guard let message = try channel?.open(frame, now: now) else { return [.refused(.badShape)] }
+            // `pair.ready` came in clear and proves nothing. This does.
+            let wasReady = isReady
+            isReady = true
+            return wasReady ? [.message(message)] : [.ready, .message(message)]
         } catch {
-            return .refused(error)
+            return [.refused(error)]
         }
     }
 
@@ -181,54 +178,51 @@ struct Handshake {
               let exchangeKey = grant["desktopExchangePublicKey"]?.string.flatMap({ Data(base64URL: $0) }), exchangeKey.count == 65
         else { return [.denied(code: "bad-grant", reason: "The PC's answer could not be read.")] }
 
-        var pcSigningKey: Data?
-        if let fingerprint {
-            let identity = Pairing.grantIdentityBytes(
-                requestID: requestID, nonce: nonce, requestKey: attempt.key.publicKey.x963Representation,
-                desktopKey: desktopKey, desktopExchangeKey: exchangeKey, id: id
-            )
-            guard let signingKey = grant["desktopSigningPublicKey"]?.string.flatMap({ Data(base64URL: $0) }),
-                  let proof = grant["identityProof"]?.string.flatMap({ Data(base64URL: $0) }),
-                  Pairing.fingerprint(signingKey: signingKey, exchangeKey: exchangeKey) == fingerprint,
-                  isSigned(identity, by: signingKey, signature: proof)
-            else { return [.denied(code: "wrong-pc", reason: "This is not the PC you linked.")] }
-            pcSigningKey = signingKey
-        }
+        let identity = Pairing.grantIdentityBytes(
+            requestID: requestID, nonce: nonce, requestKey: attempt.key.publicKey.x963Representation,
+            desktopKey: desktopKey, desktopExchangeKey: exchangeKey, id: id
+        )
+        guard let signingKey = grant["desktopSigningPublicKey"]?.string.flatMap({ Data(base64URL: $0) }),
+              let proof = grant["identityProof"]?.string.flatMap({ Data(base64URL: $0) }),
+              Pairing.fingerprint(signingKey: signingKey, exchangeKey: exchangeKey) == fingerprint,
+              isSigned(identity, by: signingKey, signature: proof)
+        else { return [.denied(code: "wrong-pc", reason: "This is not the PC you linked.")] }
+
         let channel = StoredChannel(id: id, desktopExchangeKey: exchangeKey)
         stored = channel
-        let name = grant[Grant.nameKey]?.string.map { String($0.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines) }
-        return [.store(Grant(channel: channel, pcSigningKey: pcSigningKey, pcName: name?.isEmpty == false ? name : nil))] + prove()
+        return [.store(Grant(
+            channel: channel, pcSigningKey: signingKey, pcName: grant["desktopName"]?.string.flatMap(LinkCode.label), linkedAt: grant["linkedAt"].plausibleTime
+        ))] + prove()
     }
 
     private mutating func prove() -> [Effect] {
-        guard let nonce, let proof = try? keys.sign(Pairing.proofBytes(nonce: nonce, id: id)) else {
+        let salt = ChannelSalts.make()
+        guard let nonce, let proof = try? keys.sign(Pairing.proofBytes(nonce: nonce, id: id, salt: salt)) else {
             return [.denied(code: "bad-keys", reason: "This phone could not use its key.")]
         }
-        return [.send(JSONValue.object(["v": 1, "t": "pair.prove", "proof": .string(proof.base64URL)]).text)]
+        self.salt = salt
+        return [.send(JSONValue.object(["v": 1, "t": "pair.prove", "salt": .string(salt), "proof": .string(proof.base64URL)]).text)]
     }
 
-    private mutating func ready() -> [Effect] {
-        guard !isReady, let stored, let shared = try? keys.sharedSecret(with: stored.desktopExchangeKey) else { return [.ignored("pair.ready")] }
-        let channelKeys = ChannelKeys(shared: shared, id: id)
-        // Zero only for keys this phone never used before.
-        let last = counters?.tag == channelKeys.tag ? counters : known.first { $0.tag == channelKeys.tag }
-        channel = SecureChannel(id: id, keys: channelKeys, lastSent: last?.lastSent ?? 0, lastAccepted: last?.lastAccepted ?? 0)
-        noteCounters()
-        isReady = true
-        return [.ready]
-    }
-
-    private mutating func noteCounters() {
-        guard let channel else { return }
-        counters = ChannelCounters(tag: channel.keys.tag, lastSent: channel.lastSent, lastAccepted: channel.lastAccepted)
+    /// The PC's sealed frames come right behind this one, so the keys are made before the next text is read.
+    private mutating func ready(_ frame: JSONValue) -> [Effect] {
+        guard channel == nil, let salt, let stored, let pcSalt = frame["salt"]?.string, ChannelSalts.isValid(pcSalt),
+              let shared = try? keys.sharedSecret(with: stored.desktopExchangeKey) else { return [.ignored("pair.ready")] }
+        channel = SecureChannel(id: id, keys: ChannelKeys(shared: shared, id: id, salts: ChannelSalts(phone: salt, pc: pcSalt)))
+        self.salt = nil
+        return []
     }
 
     private mutating func denied(_ frame: JSONValue) -> [Effect] {
         isReady = false
+        channel = nil
+        salt = nil
         let code = frame["code"]?.string
         let reason = frame["reason"]?.string ?? ""
         // The one sentence that must be acted on: older desktops send it without a code.
-        if stored != nil, code == "proof-rejected" || reason == "device proof was rejected" {
+        // Once per connection: a PC that keeps saying no is asked again later, not at once.
+        if stored != nil, !hasAskedAgain, code == "proof-rejected" || reason == "device proof was rejected" {
+            hasAskedAgain = true
             stored = nil
             return [.forgetChannel] + request()
         }

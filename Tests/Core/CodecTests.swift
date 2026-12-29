@@ -246,6 +246,17 @@ struct CodecTests {
         #expect(TextChange.changes(in: "plain words") == [])
     }
 
+    /// The PC names every account in its list. An older one does not, and that is no error.
+    @Test func accountsCarryTheirName() throws {
+        let text = #"{"t":"providers.state","providers":[{"id":"claude","label":"Claude","signedIn":true,"accounts":[{"id":"a","label":"Work","active":true},{"id":"b"}]}]}"#
+        guard case .providers(_, let providers, _)? = try decode(text).message else {
+            Issue.record("not the providers")
+            return
+        }
+        #expect(providers.first?.accounts.map(\.label) == ["Work", nil])
+        #expect(providers.first?.accounts.map(\.isActive) == [true, false])
+    }
+
     @Test func foldersKeepTheirPaths() throws {
         let text = #"{"t":"files.list.result","id":"m","ok":true,"path":"D:\\work","parent":"D:\\","entries":[{"kind":"dir","name":"app"},{"kind":"file","name":"a.txt"}]}"#
         guard case .folder(_, let listing?, nil)? = try decode(text).message else {

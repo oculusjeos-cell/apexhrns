@@ -78,8 +78,9 @@ enum ChatStatus: Equatable, Sendable {
 
 /// The counts behind the home title and the line under it.
 struct HomeSummary: Equatable, Sendable {
-    /// Chats waiting for the person, plus one for waiting work that has no chat.
+    /// Requests and questions waiting for the person. Two in one chat are two, as on the lock screen card.
     var needYou = 0
+    /// Chats that run and do not wait for the person.
     var working = 0
     var helpers = 0
     /// Finished and not looked at yet.

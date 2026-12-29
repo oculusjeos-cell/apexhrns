@@ -87,6 +87,13 @@ struct OneShotRequest: Equatable, Sendable {
     }
 }
 
+/// Names a notification on this phone: the PC sends the collapse ID, and iOS uses it as the identifier.
+/// What it says about a request that ended elsewhere replaces the alert under the same one.
+enum AlertID {
+    static func approval(_ id: Approval.ID) -> String { PushSeal.collapseID("approval", id) }
+    static func question(_ id: Question.ID) -> String { PushSeal.collapseID("question", id) }
+}
+
 /// The sealed part of a notification. Provisional, as above.
 enum PushSeal {
     static func associatedData(installID: String, event: String, collapse: String) -> Data {

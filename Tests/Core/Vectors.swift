@@ -6,7 +6,7 @@ import Testing
 /// The desktop's own test vectors, read from `Tests/Vectors`. Never a skipped test: a missing file,
 /// a missing field or a version this code does not know is a failure.
 struct Vectors {
-    static let knownVersion: Int64 = 1
+    static let knownVersion: Int64 = 3
 
     enum Problem: Error, Equatable {
         case fileMissing(String), unknownVersion(Int64?), fieldMissing(String), badBytes(String)
@@ -118,6 +118,7 @@ struct VectorLoaderTests {
 
     @Test func refusesAVersionItDoesNotKnow() {
         #expect(throws: Vectors.Problem.unknownVersion(2)) { try Vectors(Data(#"{"version":2}"#.utf8)) }
+        #expect(throws: Vectors.Problem.unknownVersion(4)) { try Vectors(Data(#"{"version":4}"#.utf8)) }
         #expect(throws: Vectors.Problem.unknownVersion(nil)) { try Vectors(Data("{}".utf8)) }
     }
 

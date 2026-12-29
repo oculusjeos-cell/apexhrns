@@ -392,7 +392,7 @@ extension Engine {
         confirm(item.key)
         switch item.type {
         case "approval.answer":
-            let outcome: Approval.Outcome = item.decision == .deny ? .denied : .allowed
+            let outcome: Approval.Outcome = item.decision?.isYes == false ? .denied : .allowed
             end(item.subject, reply.outcome.flatMap { Approval.Outcome(rawValue: $0) } ?? outcome, by: actor(reply.by) ?? .phone)
         case "ask.answer": end(question: item.subject, .answeredHere)
         case "session.archive", "session.delete": if let chat = item.chat { remove(chat) }
