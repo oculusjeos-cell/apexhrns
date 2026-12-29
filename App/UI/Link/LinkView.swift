@@ -106,6 +106,12 @@ struct LinkView: View {
                 }
                 .buttonStyle(.action(.prominent))
             }
+            if store.wasRemoved, !isLinked {
+                ConfirmRow(title: "Erase chats from this iPhone", question: "Erase for good?", verb: "Erase", isEnabled: !isBusy) {
+                    remote.actions.unlink()
+                }
+                .accessibilityIdentifier("erase")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(EdgeInsets(top: 26, leading: 22, bottom: 40, trailing: 22))
@@ -124,7 +130,7 @@ struct LinkView: View {
         case .noNetwork: return "No connection"
         case .failed(let words): return words
         case .scanning, .notAnApexCode:
-            if case .refused = store.link.phase { return "Removed on \(store.pcName)" }
+            if store.wasRemoved { return "Removed on \(store.pcName)" }
             return "Scan the code on your PC"
         }
     }

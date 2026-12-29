@@ -91,6 +91,12 @@ extension AppStore {
         default: false
         }
     }
+
+    /// The PC no longer knows this phone. What the phone holds stays, unseen, until it is linked again or erased.
+    var wasRemoved: Bool {
+        if case .refused(let refusal) = link.phase { return refusal.code == .unlinked }
+        return false
+    }
 }
 
 extension EnvironmentValues {

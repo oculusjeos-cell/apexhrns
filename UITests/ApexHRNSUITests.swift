@@ -188,6 +188,8 @@ final class ApexHRNSUITests: XCTestCase {
         show("10b-link-code-expired", "linkExpired")
         show("10c-link-linked", "homeQuiet", "-route", "linked")
         show("10d-link-removed-on-pc", "unlinkedOnPC")
+        show("10j-link-erase-asks", "unlinkedOnPC") { self.app.buttons["Erase chats from this iPhone"].tap() }
+        XCTAssertTrue(app.buttons["Erase"].exists && app.buttons["Cancel"].exists, "erasing asks first")
         show("10e-link-camera-off", "scanning", "-route", "camera")
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")
