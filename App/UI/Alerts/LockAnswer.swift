@@ -23,6 +23,8 @@ enum LockEnding: Equatable {
             return .alert(title: "Not sent", body: "Open Apex to answer.", category: .limited, isUrgent: true)
         case .refused("incomplete", _, _), .refused("no-deadline", _, _):
             return .alert(title: "Not sent", body: "Open to answer it.", category: .limited, isUrgent: true)
+        case .refused("desktop-only", _, _) where allow:
+            return .alert(title: "Not allowed", body: "Allow this one on the PC.", category: .limited, isUrgent: true)
         case .refused(_, let text, _):
             return .alert(title: allow ? "Not allowed" : "Not denied", body: text ?? "Open to answer it.", category: .limited, isUrgent: true)
         case .notDelivered:

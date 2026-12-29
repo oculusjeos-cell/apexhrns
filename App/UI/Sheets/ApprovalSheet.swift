@@ -50,7 +50,7 @@ struct ApprovalSheet: View {
                 AskHeader(ask: .approval(approval), urgency: urgency)
                 AskSubline(ask: .approval(approval), folder: store.chat(approval.chatID)?.folderName).padding(.leading, 32)
             }
-            if let warning = approval.warning, !warning.isEmpty { WarningLine(text: warning) }
+            if let warning = approval.warningText { WarningLine(text: warning) }
             ForEach(Array(approval.fields.enumerated()), id: \.offset) { _, field in
                 VStack(alignment: .leading, spacing: 6) {
                     if approval.fields.count > 1 {

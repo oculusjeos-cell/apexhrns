@@ -97,7 +97,7 @@ final class Alerts: NSObject {
         guard let id = alert.approvalID else { return open(alert) }
         await withTime {
             await repeated(until: alert.deadline) {
-                await AppCore.quickAnswer.answer(id, allow: allow, digest: alert.digest, shownInFull: alert.shownInFull, deadline: alert.deadline)
+                await AppCore.quickAnswer.answer(id, allow: allow, digest: alert.digest, shownInFull: alert.shownInFull, deadline: alert.deadline, isLasting: alert.isLasting)
             } then: { result, isLast in
                 await show(.after(result, allow: allow, title: alert.title, deadline: alert.deadline, isLast: isLast), for: alert, replacing: request)
             }
@@ -147,7 +147,7 @@ final class Alerts: NSObject {
         } else if delivered.isEmpty, let open = store?.approvals.filter(\.isOpen), open.count == 1, let approval = open.first {
             await withTime {
                 await repeated(until: approval.deadline) {
-                    await AppCore.quickAnswer.answer(approval.id, allow: false, digest: approval.digest, shownInFull: approval.shownInFull, deadline: approval.deadline)
+                    await AppCore.quickAnswer.answer(approval.id, allow: false, digest: approval.digest, shownInFull: approval.shownInFull, deadline: approval.deadline, isLasting: approval.isLasting)
                 } then: { _, _ in }
             }
         }

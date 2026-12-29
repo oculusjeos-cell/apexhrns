@@ -61,6 +61,10 @@ final class ApexHRNSUITests: XCTestCase {
         show("03l-ask-question", "questionConfirm")
         show("03m-ask-choice", "questionChoice")
         show("03n-ask-put-aside", "questionLater")
+        show("03q-ask-warned", "approvalLow", "-mark", "warned")
+        XCTAssertFalse(app.buttons["allow"].exists, "a warning is read in the sheet")
+        show("03r-ask-lasting", "approvalLow", "-mark", "lasting")
+        XCTAssertFalse(app.buttons["allow"].exists, "a yes that lasts is given in the sheet")
     }
 
     /// Results leave the bar by themselves, so these are taken at once.
@@ -89,6 +93,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("04h-approval-not-sent", "approvalNotSent", "-route", "approval")
         show("04i-approval-from-card", "approvalHigh") { self.app.buttons["open"].tap() }
         XCTAssertTrue(app.buttons["allow"].waitForExistence(timeout: 5), "Open grows the card into the sheet")
+        show("04k-approval-warned", "approvalLow", "-route", "approval", "-mark", "warned")
+        show("04l-approval-lasting", "approvalLow", "-route", "approval", "-mark", "lasting")
+        XCTAssertTrue(app.buttons["Allow for this chat"].exists)
         show("04j-approval-largest-text", "approvalHigh", "-route", "approval", largest: true)
     }
 
@@ -99,6 +106,7 @@ final class ApexHRNSUITests: XCTestCase {
         XCTAssertFalse(app.buttons["sendAnswer"].isEnabled, "nothing is written yet")
         show("09d-question-form", "questionForm", "-route", "question")
         show("09e-question-change", "questionChange", "-route", "question")
+        show("09h-question-loosens", "questionChoice", "-route", "question", "-mark", "loosens")
         show("09f-question-unknown", "questionUnknown", "-route", "question")
         show("09g-question-confirm", "questionConfirm", "-route", "question")
     }
@@ -200,6 +208,8 @@ final class ApexHRNSUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Erase"].exists && app.buttons["Cancel"].exists, "erasing asks first")
         show("10k-link-from-outside", "scanning", "-route", "incoming")
         XCTAssertTrue(app.buttons["Link"].exists && app.buttons["Cancel"].exists, "a link from outside asks first")
+        show("10l-link-replace", "homeQuiet", "-route", "replace")
+        XCTAssertTrue(app.buttons["Replace"].exists)
         show("10e-link-camera-off", "scanning", "-route", "camera")
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")

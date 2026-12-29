@@ -179,7 +179,7 @@ private struct ApprovalCardBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                if let warning = approval.warning, !warning.isEmpty { WarningLine(text: warning) }
+                if let warning = approval.warningText { WarningLine(text: warning) }
                 // At the largest sizes the input is read in the sheet: the answers must stay on the screen.
                 if typeSize < .accessibility3, let text = approval.singleInput ?? approval.fields.first?.value {
                     Measured(isTooLong: text.count > 1_200, fits: fits(approval.digest)) { isWhole in

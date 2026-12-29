@@ -51,9 +51,32 @@ struct Stage {
     default: nil
     }
 
+    /// `-mark`: `warned`, `lasting` or `loosens`, for what no fixture holds.
+    var mark = UserDefaults.standard.string(forKey: "mark")
+
+    private static let otherPC = "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=" + String(repeating: "ab", count: 32)
+        + "&s=" + String(repeating: "A", count: 43) + "&e=1900000000&n=Studio&f=" + String(repeating: "Q", count: 42) + "A"
+
+    @MainActor
+    private func setMark(_ store: AppStore) {
+        switch mark {
+        case "warned" where !store.approvals.isEmpty:
+            // One of its own inputs has the same name, and is only an input.
+            store.approvals[0].warning = "This command was not checked before."
+            store.approvals[0].fields.append(.init(name: "warning", value: "none"))
+        case "lasting" where !store.approvals.isEmpty:
+            store.approvals[0].effect = "Allows writing in this folder"
+            store.approvals[0].isLasting = true
+        case "loosens" where !store.questions.isEmpty:
+            store.questions[0].marks = [Question.Effect(rank: 2, loosens: true), nil, nil]
+        default: break
+        }
+    }
+
     @MainActor
     func set(_ router: Router, _ store: AppStore) {
         let chat = Fixture.mainChat
+        setMark(store)
         if let draft { store.drafts[chat] = Draft(text: draft) }
         if isLowered { router.lowered = Set(store.asks.map(\.id)) }
         if route != "home", let open = store.openChat { router.path = [open] }
@@ -67,7 +90,8 @@ struct Stage {
         case "new": router.show(.newChat)
         case "incoming": router.incoming = LinkQuestion(Self.otherPC, current: nil)
         case "replace":
-            router.incoming = LinkQuestion(Self.otherPC, current: "another")
+            store.link.fingerprint = String(repeating: "g", count: 42) + "A"
+            router.incoming = LinkQuestion(Self.otherPC, current: store.link.fingerprint)
             router.show(.replace)
         case "pc": router.show(.pc)
         default: break

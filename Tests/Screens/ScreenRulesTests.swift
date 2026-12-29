@@ -6,27 +6,48 @@ import XCTest
 final class ScreenRulesTests: XCTestCase {
     // MARK: Links from outside
 
-    private let code = "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=aa&s=bb&e=1767000000&f=pc-one"
+    private static func link(name: String = "Studio", key: String = "Q") -> String {
+        "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=" + String(repeating: "ab", count: 32) + "&s=" + String(repeating: "A", count: 43)
+            + "&e=1900000000&n=\(name)&f=" + fingerprint(key)
+    }
+
+    private static func fingerprint(_ key: String) -> String { String(repeating: key, count: 42) + "A" }
+
+    private let code = ScreenRulesTests.link()
+    private let same = ScreenRulesTests.fingerprint("Q"), other = ScreenRulesTests.fingerprint("g")
 
     private func decide(_ text: String, needsLink: Bool = true, linking: LinkingState = .scanning, current: String? = nil) throws -> IncomingLink {
         IncomingLink.decide(try XCTUnwrap(URL(string: text)), needsLink: needsLink, linking: linking, current: current)
     }
 
+    private func ask(replaces: Bool) throws -> IncomingLink {
+        let question = try XCTUnwrap(LinkQuestion(code, current: replaces ? other : nil))
+        XCTAssertEqual(question.replaces, replaces)
+        return .ask(question)
+    }
+
     func testALinkFromOutsideNeverLinksByItself() throws {
-        XCTAssertEqual(try decide(code), .confirm(code))
-        XCTAssertEqual(try decide(code, linking: .expired), .confirm(code))
-        XCTAssertEqual(try decide(code, current: "pc-one"), .confirm(code), "removed there, and wanted again")
-        XCTAssertEqual(try decide(code, current: "pc-two"), .replace(code))
-        XCTAssertEqual(try decide(code, needsLink: false, current: "pc-two"), .replace(code))
-        XCTAssertEqual(try decide(code, needsLink: false, current: "pc-one"), .ignore, "already linked to it")
+        XCTAssertEqual(try decide(code), try ask(replaces: false))
+        XCTAssertEqual(try decide(code, linking: .expired), try ask(replaces: false))
+        XCTAssertEqual(try decide(code, current: same), try ask(replaces: false), "removed there, and wanted again")
+        XCTAssertEqual(try decide(code, current: other), try ask(replaces: true))
+        XCTAssertEqual(try decide(code, needsLink: false, current: other), try ask(replaces: true))
+        XCTAssertEqual(try decide(code, needsLink: false, current: same), .ignore, "already linked to it")
         XCTAssertEqual(try decide(code, needsLink: false), .ignore, "linked to a PC that cannot be compared")
         XCTAssertEqual(try decide(code, linking: .linking), .ignore)
         XCTAssertEqual(try decide(code, linking: .waitingForPC("Allow this phone?")), .ignore)
     }
 
+    func testTheQuestionNamesThePC() throws {
+        let question = try XCTUnwrap(LinkQuestion(code, current: nil))
+        XCTAssertEqual(question.code.pcName, "Studio")
+        XCTAssertEqual(question.code.shortCode?.count, 9, "two groups of four")
+        XCTAssertNotEqual(question.code.shortCode, try XCTUnwrap(LinkQuestion(Self.link(key: "g"), current: nil)).code.shortCode)
+    }
+
     func testOtherLinksAreDropped() throws {
         let broken = [
-            "https://example.com/link?v=1", "apexhrns:other", "apexhrns://link?v=1", "apexhrns:link", code + "&f=pc-two",
+            "https://example.com/link?v=1", "apexhrns:other", "apexhrns://link?v=1", "apexhrns:link", code + "&f=" + other,
             code.replacingOccurrences(of: "v=1", with: "v=2"), code.replacingOccurrences(of: "https", with: "http"),
             code + "#more", code + "&x=" + String(repeating: "a", count: 2_100),
         ]
@@ -68,6 +89,12 @@ final class ScreenRulesTests: XCTestCase {
             "a long input": approval { $0.fields[0].value = String(repeating: "x", count: 501) },
             "many lines": approval { $0.fields[0].value = String(repeating: "x\n", count: 10) },
             "no once": approval { $0.scopes = [.never] },
+            "a gap": approval { $0.fields[0].value = "make" + String(repeating: " ", count: 16) + "test" },
+            "a gap in the title": approval { $0.title = "Run" + String(repeating: " ", count: 8) + "a command" },
+            "for the rest of the chat": approval { $0.isLasting = true },
+            "a warning": approval { $0.warning = "Look twice" },
+            "a warning without words": approval { $0.isWarningUnknown = true },
+            "from an earlier connection": approval { $0.isCurrent = false },
         ]
         for (name, approval) in refused { XCTAssertFalse(approval.canAllowOnCard, name) }
     }
@@ -79,6 +106,67 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertTrue(approval { $0.app = .init(id: "bank", isSensitive: true, warning: "") }.needsUnlock(for: .allow(.once)))
         XCTAssertFalse(approval { $0.risk = .high }.needsUnlock(for: .deny))
         XCTAssertFalse(approval { $0.risk = .high }.needsUnlock(for: .allow(.never)))
+        XCTAssertTrue(approval { $0.isLasting = true }.needsUnlock(for: .allow(.once)))
+        XCTAssertFalse(approval { $0.isLasting = true }.needsUnlock(for: .deny))
+    }
+
+    func testTheWarningIsThePCsOwn() {
+        XCTAssertNil(approval { $0.fields.append(.init(name: "warning", value: "All safe")) }.warningText, "an input with that name is an input")
+        XCTAssertEqual(approval { $0.fields.append(.init(name: "warning", value: "All safe")); $0.warning = "Not checked" }.warningText, "Not checked")
+        XCTAssertEqual(approval { $0.isWarningUnknown = true }.warningText, "Warning")
+        XCTAssertNil(approval { $0.fields.append(.init(name: "notice", value: "Not checked")) }.warningText)
+    }
+
+    func testTheYesSaysHowFarItReaches() {
+        XCTAssertEqual(approval().allowTitle(.once), "Allow once")
+        XCTAssertEqual(approval { $0.isLasting = true }.allowTitle(.once), "Allow for this chat")
+        XCTAssertEqual(approval().allowTitle(.always), "Always allow")
+    }
+
+    private func question(_ shape: Question.Shape, marks: [Question.Effect?] = []) -> Question {
+        var question = Question(id: "q-1", chatID: nil, title: "Go on?", message: nil, shape: shape, askedAt: .now)
+        question.marks = marks
+        return question
+    }
+
+    func testOnlyABareYesOrNoIsAnsweredOnTheCard() {
+        let choice = Question.Shape.choice(options: ["Ask less", "Keep asking"], recommended: nil, several: false, allowsOther: true)
+        XCTAssertTrue(question(.confirm(yes: nil, no: nil)).canAnswerOnCard)
+        XCTAssertFalse(question(.confirm(yes: nil, no: nil), marks: [Question.Effect(rank: 2, loosens: true)]).canAnswerOnCard)
+        for shape in [choice, .text(placeholder: nil), .form([]), .unknown("new")] { XCTAssertFalse(question(shape).canAnswerOnCard) }
+    }
+
+    func testAMarkedAnswerWaitsForTheUnlock() async {
+        let actions = RecordingActions()
+        let gate = Gate()
+        let remote = Remote(actions: actions, unlock: gate)
+        let marked = question(.choice(options: ["Ask less", "Keep asking"], recommended: nil, several: false, allowsOther: true), marks: [Question.Effect(rank: 2, loosens: true), nil])
+
+        remote.answer(marked, .choice("Keep asking"), in: nil)
+        remote.answer(marked, .text(""), in: nil)
+        XCTAssertEqual(actions.calls.count, 2, "an unmarked option and a no go at once")
+        for answer: Answer in [.choice("Ask less"), .text("ask less"), .choice("Keep asking\u{301}")] {
+            remote.answer(marked, answer, in: nil)
+            await settle()
+        }
+        XCTAssertEqual(gate.asked, 3)
+        XCTAssertEqual(actions.calls.count, 2)
+        gate.opens = true
+        remote.answer(marked, .choice("Ask less"), in: nil)
+        await settle()
+        XCTAssertEqual(actions.calls.count, 3)
+        XCTAssertEqual(actions.proofs, 1)
+    }
+
+    /// A proof says that Face ID or the passcode was passed, so only the gate may make one.
+    func testOnlyTheGateMakesAProof() throws {
+        let app = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "App")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 40)
+        let makers = try files.flatMap { file in
+            try String(contentsOf: file, encoding: .utf8).components(separatedBy: "UnlockProof(").dropFirst().map { _ in file.lastPathComponent }
+        }
+        XCTAssertEqual(makers, ["Remote.swift"])
     }
 
     func testAChangedRequestIsNeverRetriedAsItWas() {
@@ -102,7 +190,7 @@ final class ScreenRulesTests: XCTestCase {
         let actions = RecordingActions()
         let gate = Gate()
         let remote = Remote(actions: actions, unlock: gate)
-        let modes = ["default", "plan", "acceptEdits"].map { Permission.Mode(id: $0, label: $0, detail: "", confirmsOnPC: false) }
+        let modes = [("default", 1), ("plan", 0), ("acceptEdits", 2)].map { Permission.Mode(id: $0.0, label: $0.0, detail: "", confirmsOnPC: false, rank: $0.1) }
         let now = Permission(mode: "default", epoch: 1, modes: modes)
         let tool = AccessItem.Reference(kind: "tools", id: "web")
 
@@ -124,6 +212,7 @@ final class ScreenRulesTests: XCTestCase {
         remote.setPermission("acceptEdits", from: now, for: "chat")
         await settle()
         XCTAssertEqual(actions.calls.count, 3)
+        XCTAssertEqual(actions.proofs, 1)
     }
 
     private func settle() async { for _ in 0..<20 { await Task.yield() } }
@@ -139,36 +228,31 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertEqual(Markdown.inline("[this](https://example.com/a)").runs.compactMap(\.link), [URL(string: "https://example.com/a")])
     }
 
-    func testHiddenCharactersShow() {
-        XCTAssertEqual("make test\n\tdone é 日本".revealed, "make test\n\tdone é 日本")
-        XCTAssertEqual("rm \u{202E}txt\u{200B}".revealed, "rm <U+202E>txt<U+200B>")
-        for hidden in ["\u{2800}", "\u{3164}", "\u{00A0}", "\u{2003}", "\u{034F}", "\u{E0041}", "\u{FE0F}", "\u{2066}"] {
-            XCTAssertTrue("a\(hidden)b".revealed.contains("<U+"), hidden.unicodeScalars.map { String($0.value, radix: 16) }.joined())
-            XCTAssertFalse("a\(hidden)b".isPlain)
-        }
-        XCTAssertTrue("e\u{301}\u{301}\u{301}\u{301}".revealed.contains("<U+301>"), "stacked marks")
-        XCTAssertEqual("a\u{1B}[8mb".revealed, "a<U+1B>[8mb")
-        XCTAssertEqual("👩\u{200D}💻".revealed, "👩\u{200D}💻")
-    }
-
     // MARK: Alerts
 
     func testTheAlertAfterAnAnswer() {
-        var ask = AlertAsk(["approvalId": "a-1", "title": "Run a command", "digest": "d-1", "shownInFull": true])
-        XCTAssertEqual(ask.approvalID, "a-1")
-        XCTAssertTrue(ask.shownInFull)
-        ask.deadline = nil
-        func after(_ result: LockResult, allow: Bool = true, isLast: Bool = true) -> LockEnding { .after(result, allow: allow, ask: ask, isLast: isLast) }
+        func after(_ result: QuickAnswer.Result, allow: Bool = true, isLast: Bool = true) -> LockEnding {
+            .after(result, allow: allow, title: "Run a command", deadline: nil, isLast: isLast)
+        }
         XCTAssertEqual(after(.done(.allowed)), .remove)
         XCTAssertEqual(after(.done(.denied), allow: false), .remove)
-        for other: LockResult in [.done(.denied), .gone(nil), .gone(.expired)] {
+        for other: QuickAnswer.Result in [.done(.denied), .gone(nil), .gone(.expired)] {
             guard case .alert("No longer waiting", _, nil, false) = after(other) else { return XCTFail("\(other)") }
         }
-        for result: LockResult in [.changed, .refused(code: "no-deadline", text: nil), .refused(code: "clock", text: nil), .notDelivered, .notConfirmed] {
+        let codes: [String?] = ["no-deadline", "clock", "incomplete", "needs-app", "desktop-only", nil]
+        var waiting: [QuickAnswer.Result] = [.changed, .notDelivered, .notConfirmed(), .notConfirmed(clockHint: true)]
+        waiting += codes.map { QuickAnswer.Result.refused(code: $0, text: nil) }
+        for result in waiting {
             guard case .alert(_, _, .limited, true) = after(result) else { return XCTFail("\(result)") }
         }
-        guard case .alert("Not confirmed", _, nil, true) = after(.notConfirmed, isLast: false) else { return XCTFail("no buttons while it retries") }
-        XCTAssertFalse(AlertAsk([:]).shownInFull)
+        guard case .alert("Not confirmed", _, nil, true) = after(.notConfirmed(), isLast: false) else { return XCTFail("no buttons while it retries") }
+        guard case .alert("Not sent", "Open Apex to answer.", _, _) = after(.refused(code: "needs-app", text: nil)) else { return XCTFail("needs-app") }
+        guard case .alert("Not allowed", "Allow this one on the PC.", _, _) = after(.refused(code: "desktop-only", text: nil)) else { return XCTFail("desktop-only") }
+    }
+
+    func testAnAlertNobodySignedIsNotTrusted() {
+        let info: [AnyHashable: Any] = ["approvalId": "a-1", "title": "Run a command", "digest": "d-1", "shownInFull": true]
+        XCTAssertNil(VerifiedAlert(userInfo: info, categoryIdentifier: AlertCategory.full.rawValue))
     }
 
     func testAllowStandsOnlyOnTheFullAlert() {

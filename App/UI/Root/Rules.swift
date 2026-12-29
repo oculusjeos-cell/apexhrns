@@ -45,12 +45,17 @@ extension Approval {
     /// and only what ends with this one call.
     var canAllowOnCard: Bool {
         canAllow && isCurrent && !isLasting && !hasWarning && risk == .low && deadline != nil && !hasChanged && app == nil && scopes.contains(.once)
-            && effect.unicodeScalars.count <= 120
-            && [title, singleInput ?? "", effect].allSatisfy { $0.isPlainlyReadable() && !$0.unicodeScalars.contains("%") }
-            && singleInput?.isEmpty == false
+            && isWhole(singleInput ?? "") && effect.unicodeScalars.count <= 120 && (effect.isEmpty || isWhole(effect))
     }
 
-    var hasWarning: Bool { warning?.isEmpty == false }
+    /// The same rule as for an alert.
+    private func isWhole(_ text: String) -> Bool { AlertText.isWhole(title: title, shown: text, parts: [text]) }
+
+    /// What to show for it. The PC may also say that there is one without words this phone can read.
+    var warningText: String? {
+        guard hasWarning else { return nil }
+        return warning.flatMap { $0.isEmpty ? nil : $0 } ?? "Warning"
+    }
 
     /// What the yes is called: how far it reaches.
     func allowTitle(_ scope: Scope) -> String {
