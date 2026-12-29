@@ -48,7 +48,7 @@ struct StateTests {
 
     @Test func anAnswerThatLoosensTheChatNeedsTheUnlock() {
         var question = Question(id: "q", shape: .choice(options: ["Stay", "Plan", "Edit", "Full"], recommended: nil, several: true, allowsOther: false), askedAt: now)
-        question.effects = ["Plan": .init(rank: 0, loosens: false), "Edit": .init(rank: 1, loosens: true), "Full": .init(rank: 4)]
+        question.marks = [nil, Question.Effect(rank: 0, loosens: false), Question.Effect(rank: 1, loosens: true), Question.Effect(rank: 4)]
         let known = Permission(mode: "ask", epoch: 0, modes: [Permission.Mode(id: "ask", label: "Ask", detail: "", confirmsOnPC: false, rank: 1)])
         #expect(!question.needsUnlock(for: .choice("Stay"), in: nil))
         #expect(!question.needsUnlock(for: .choice("Plan"), in: known))
@@ -58,30 +58,59 @@ struct StateTests {
         #expect(question.needsUnlock(for: .choices(["Stay", "Edit"]), in: known))
         #expect(!question.needsUnlock(for: .choices([]), in: nil))
         // Words that are not an offered option may still mean the marked one to the PC.
-        for answer in [Answer.text("Edit"), .text("Stay"), .text(""), .choice("edit"), .choices(["Stay", "Other"]), .form([:]), .confirm(true)] {
+        for answer in [Answer.text("Edit"), .text("Stay"), .choice("edit"), .choices(["Stay", "Other"]), .form(["a": .confirm(false)]), .confirm(true)] {
             #expect(question.needsUnlock(for: answer, in: known), "\(answer)")
         }
-        #expect(!question.needsUnlock(for: .confirm(false), in: nil))
-        question.effects = [:]
+        for no in [Answer.confirm(false), .choice(""), .choices([]), .text(""), .form([:])] { #expect(!question.needsUnlock(for: no, in: nil), "\(no)") }
+        question.marks = []
         #expect(!question.needsUnlock(for: .text("Edit"), in: nil))
+    }
+
+    /// Trusting a folder has no mode, and the same option twice cannot be told apart.
+    @Test func aMarkWithoutAModeCountsToo() {
+        var question = Question(id: "q", shape: .choice(options: ["No", "Trust", "Twice", "Twice"], recommended: nil, several: false, allowsOther: false), askedAt: now)
+        question.marks = [nil, Question.Effect(loosens: true), nil, Question.Effect(loosens: true)]
+        let strict = Permission(mode: "ask", epoch: 0, modes: [Permission.Mode(id: "ask", label: "Ask", detail: "", confirmsOnPC: false, rank: 9)])
+        #expect(!question.needsUnlock(for: .choice("No"), in: nil))
+        #expect(question.needsUnlock(for: .choice("Trust"), in: strict))
+        #expect(question.needsUnlock(for: .choice("Twice"), in: strict))
+        // A list that does not fit is no list to count on.
+        question.marks = [Question.Effect(loosens: true)]
+        #expect(question.needsUnlock(for: .choice("No"), in: strict))
+    }
+
+    @Test func whatAnEarlierConnectionSaidCountsForNoRule() {
+        var question = Question(id: "q", shape: .choice(options: ["Stay", "Plan"], recommended: nil, several: false, allowsOther: false), askedAt: now)
+        question.marks = [nil, Question.Effect(rank: 0)]
+        var permission = Permission(mode: "ask", epoch: 0, modes: [
+            .init(id: "ask", label: "Ask", detail: "", confirmsOnPC: false, rank: 1), .init(id: "plan", label: "Plan", detail: "", confirmsOnPC: false, rank: 0),
+        ])
+        #expect(!question.needsUnlock(for: .choice("Plan"), in: permission))
+        #expect(!permission.needsUnlock(toSwitchTo: "plan"))
+        permission.isCurrent = false
+        #expect(question.needsUnlock(for: .choice("Plan"), in: permission))
+        #expect(permission.needsUnlock(toSwitchTo: "plan"))
+        question.isCurrent = false
+        #expect(question.needsUnlock(for: .choice("Stay"), in: nil))
+        #expect(!question.needsUnlock(for: .choices([]), in: nil))
     }
 
     @Test func anOptionThatOnlyLooksOfferedIsNot() {
         var question = Question(id: "q", shape: .choice(options: ["Caf\u{e9}", "Full"], recommended: nil, several: false, allowsOther: true), askedAt: now)
-        question.effects = ["Full": .init(rank: 4)]
+        question.marks = [nil, Question.Effect(rank: 4)]
         #expect(!question.needsUnlock(for: .choice("Caf\u{e9}"), in: nil))
         #expect(question.needsUnlock(for: .choice("Cafe\u{301}"), in: nil))
     }
 
     /// The same line as a switch of modes: equal ranks cannot be compared.
     @Test(arguments: [
-        (0, nil, false), (1, nil, true), (2, nil, true), (nil, nil, false), (0, false, false), (1, false, false), (2, false, true),
+        (0, nil, false), (1, nil, true), (2, nil, true), (nil, nil, true), (0, false, false), (1, false, false), (2, false, true),
         (nil, false, true), (0, true, true), (nil, true, true),
     ] as [(Int?, Bool?, Bool)])
     func aMarkIsReadOnTheSafeSide(rank: Int?, loosens: Bool?, needs: Bool) {
         let effect = Question.Effect(rank: rank, loosens: loosens)
         #expect(effect.needsUnlock(from: 1) == needs)
-        #expect(effect.needsUnlock(from: nil) == effect.isMarked)
+        #expect(effect.needsUnlock(from: nil))
     }
 
     @Test func nothingLooksLiveWhileThePCIsAway() {

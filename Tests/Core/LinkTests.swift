@@ -621,6 +621,7 @@ struct QuickAnswerTests {
         #expect(try await answer(["ok": false, "code": "clock", "now": 1_800_000_000_000]) == .refused(code: "clock", text: nil, pcTime: Date(timeIntervalSince1970: 1_800_000_000)))
         #expect(try await answer(["ok": false, "code": "clock", "now": 0]) == .refused(code: "clock", text: nil))
         #expect(try await answer(["ok": false, "code": "no-deadline"]) == .refused(code: "no-deadline", text: nil))
+        #expect(try await answer(["ok": false, "code": "needs-app", "error": "Open Apex"]) == .refused(code: "needs-app", text: "Open Apex"))
     }
 
     @Test func theSameMessageGoesAgainAFewTimes() async throws {

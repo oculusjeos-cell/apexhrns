@@ -220,16 +220,35 @@ struct CodecTests {
         return question
     }
 
+    private func marks(_ json: String) throws -> [Question.Effect?]? {
+        try question(#"{"id":"q","kind":"choice","options":["Stay","Edit","Trust"]\#(json)}"#)?.marks
+    }
+
     @Test func readsWhatAnOptionLeadsTo() throws {
-        let asked = try #require(try question(
-            #"{"id":"q","kind":"choice","options":["Stay",{"label":"Edit","rank":2,"loosens":true},{"label":"Plan","rank":0,"loosens":false},{"label":"Odd","loosens":"yes"},{"label":"Same"},{"label":"Same","rank":3}]}"#
-        ))
-        #expect(asked.shape == .choice(options: ["Stay", "Edit", "Plan", "Odd", "Same", "Same"], recommended: nil, several: false, allowsOther: true))
-        #expect(asked.effects == [
-            "Edit": Question.Effect(rank: 2, loosens: true), "Plan": Question.Effect(rank: 0, loosens: false),
-            "Odd": Question.Effect(rank: nil, loosens: true), "Same": Question.Effect(rank: 3, loosens: nil),
-        ])
-        #expect(try question(#"{"id":"q","kind":"choice","options":["a",{"rank":1}]}"#) == nil)
+        let worst = Question.Effect(rank: nil, loosens: true)
+        #expect(try marks(#","optionMarks":[null,{"mode":"edit","rank":0,"loosens":true},{"loosens":true}]"#) == [nil, Question.Effect(rank: 0, loosens: true), worst])
+        #expect(try marks(#","optionMarks":[{"mode":"plan","rank":2},{"loosens":false},{}]"#) == [Question.Effect(rank: 2), Question.Effect(loosens: false), Question.Effect()])
+        // What cannot be read is the worst.
+        #expect(try marks(#","optionMarks":["x",{"loosens":"yes"},{"rank":"1","loosens":false}]"#) == [worst, worst, worst])
+        for broken in ["[null]", "[]", "[null,null,null,null]", "{}", "false", "0"] {
+            #expect(try marks(#","optionMarks":\#(broken)"#) == [worst, worst, worst], "\(broken)")
+        }
+        #expect(try marks("") == [])
+        #expect(try marks(#","optionMarks":null"#) == [])
+        // A mark where there are no options is one on the whole question.
+        #expect(try question(#"{"id":"q","kind":"ask","optionMarks":[null]}"#)?.marks == [worst])
+        // An option is a text and nothing else.
+        #expect(try question(#"{"id":"q","kind":"choice","options":["a",{"label":"b"}]}"#) == nil)
+    }
+
+    @Test func aQuestionHasItsDigestBesideIt() throws {
+        let json = #"{"t":"ask.request","sessionId":"c1","digest":"d1","ask":{"id":"q","kind":"confirm","digest":"inside","ttlMs":0}}"#
+        guard case .question(let asked)? = try decode(json).message else {
+            Issue.record("not a question")
+            return
+        }
+        #expect(asked.digest == "d1")
+        #expect(asked.lifetime == 0)
     }
 
     @Test func readsEveryQuestion() throws {

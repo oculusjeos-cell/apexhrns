@@ -48,7 +48,9 @@ final class Engine {
     let newID: () -> String
 
     /// Proved, and the PC is there: what is sent now arrives.
-    private(set) var isReady = false
+    private(set) var isReady = false {
+        didSet { forgetWhatMayHaveChanged() }
+    }
     private var hasNetwork = true
     private var listDeadline: Date?
     private var bootID: String?
@@ -210,6 +212,7 @@ final class Engine {
         }
         requestList()
         if let chat = store.openChat { requestHistory(chat) }
+        for chat in store.permissions.keys { link.send(message("session.permission.get", id: newID(), ["sessionId": .string(chat)])) }
         for index in pending.indices {
             pending[index].deadline = now().addingTimeInterval(pending[index].patience)
             pending[index].messages.forEach(link.send)
@@ -217,6 +220,14 @@ final class Engine {
         // Off screen the app has no connection, so this is always true. The PC notices the end by itself.
         link.send(message("app.state", id: newID(), ["active": true]))
         push?.register()
+    }
+
+    /// With every end and every start of a connection. What the PC said before may be stricter by now, and what
+    /// lets an action go without Face ID must come from this connection.
+    private func forgetWhatMayHaveChanged() {
+        for (chat, permission) in store.permissions where permission.isCurrent { store.permissions[chat]?.isCurrent = false }
+        for index in store.approvals.indices where store.approvals[index].isCurrent { store.approvals[index].isCurrent = false }
+        for index in store.questions.indices where store.questions[index].isCurrent { store.questions[index].isCurrent = false }
     }
 
     func requestList() {

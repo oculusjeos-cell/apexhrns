@@ -419,6 +419,8 @@ extension Engine {
         store.queues[chat] = nil
         store.drafts[chat] = nil
         store.spots[chat] = nil
+        store.permissions[chat] = nil
+        store.access[chat] = nil
         mirrors[chat] = nil
         openings[chat] = nil
         assembler.forget(chat)
@@ -427,8 +429,11 @@ extension Engine {
 
     private func apply(_ reply: PermissionReply) {
         if let mode = reply.mode, let epoch = reply.epoch {
-            let modes = reply.modes.isEmpty ? store.permissions[reply.chat]?.modes ?? [] : reply.modes
-            store.permissions[reply.chat] = Permission(mode: mode, epoch: epoch, modes: modes)
+            let old = store.permissions[reply.chat], hasModes = !reply.modes.isEmpty
+            // Ranks from an earlier connection stay out of date.
+            store.permissions[reply.chat] = Permission(
+                mode: mode, epoch: epoch, modes: hasModes ? reply.modes : old?.modes ?? [], isCurrent: hasModes || old?.isCurrent == true
+            )
         } else {
             store.permissions[reply.chat]?.waiting = nil
         }
@@ -514,6 +519,7 @@ extension Engine {
     private func apply(_ question: Question) {
         var question = question
         question.askedAt = now()
+        question.deadline = question.lifetime.map { now().addingTimeInterval($0) }
         withdrawn.remove(question.id)
         endings[.question(question.id)] = nil
         guard let index = store.questions.firstIndex(where: { $0.id == question.id }) else {
@@ -524,6 +530,9 @@ extension Engine {
         let old = store.questions[index]
         question.askedAt = old.askedAt
         question.isSetAside = old.isSetAside
+        // The same moment, told again: a ring must not twitch.
+        if let deadline = old.deadline, let next = question.deadline, abs(deadline.timeIntervalSince(next)) < 2 { question.deadline = deadline }
+        if let lifetime = old.lifetime, lifetime >= (question.lifetime ?? .infinity) { question.lifetime = lifetime }
         if old.isOpen { question.phase = old.phase }
         store.questions[index] = question
     }

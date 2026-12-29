@@ -793,7 +793,7 @@ struct EngineAskTests {
         rig.engine.setPermission("full", for: "c1", unlock: nil)
         #expect(rig.store.state(of: .permission("c1")).failure?.reason == .needsUnlock)
         #expect(rig.link.all("session.permission.set").isEmpty)
-        rig.link.say(["t": "ask.request", "sessionId": "c1", "ask": ["id": "q1", "kind": "choice", "options": ["No", ["label": "Go", "rank": 2, "loosens": true]]]])
+        rig.link.say(["t": "ask.request", "sessionId": "c1", "ask": ["id": "q1", "kind": "choice", "options": ["No", "Go"], "optionMarks": [.null, ["rank": 2, "loosens": true]]]])
         rig.engine.answer("q1", .choice("Go"), unlock: nil)
         #expect(rig.store.questions.first?.phase == .notSent(ActionFailure(.needsUnlock)))
         #expect(rig.link.all("ask.answer").isEmpty)
@@ -801,6 +801,72 @@ struct EngineAskTests {
         #expect(rig.link.all("ask.answer").count == 1)
         rig.engine.setPermission("plan", for: "c1", unlock: nil)
         #expect(rig.link.all("session.permission.set").count == 1)
+    }
+
+    private func modes(_ rig: Rig, now mode: String) {
+        rig.link.say(["t": "session.permission.result", "sessionId": "c1", "ok": true, "mode": .string(mode), "epoch": 1, "modes": [
+            ["id": "plan", "label": "Plan", "rank": 0], ["id": "ask", "label": "Ask", "rank": 1], ["id": "full", "label": "Full", "rank": 4],
+        ]])
+    }
+
+    /// The PC may have made the chat stricter while the phone was away.
+    @Test(arguments: [LinkEvent.lost, .presence(isOnline: false), .ready])
+    func aPermissionFromAnEarlierConnectionDecidesNothing(end: LinkEvent) {
+        let rig = Rig.live()
+        let ask: JSONValue = ["t": "ask.request", "sessionId": "c1", "ask": ["id": "q1", "kind": "choice", "options": ["No", "Go"], "optionMarks": [.null, ["rank": 1]]]]
+        modes(rig, now: "full")
+        rig.link.say(ask)
+        // Chosen in "full" this would loosen nothing.
+        #expect(rig.store.question("q1")?.needsUnlock(for: .choice("Go"), in: rig.store.permissions["c1"]) == false)
+        rig.link.onEvent?(end)
+        rig.link.forget()
+        rig.link.onEvent?(.ready)
+        #expect(rig.link.last("session.permission.get")?["sessionId"]?.string == "c1")
+        #expect(rig.store.permissions["c1"]?.mode == "full")
+        rig.link.say(ask)
+        rig.engine.answer("q1", .choice("Go"), unlock: nil)
+        #expect(rig.store.question("q1")?.phase == .notSent(ActionFailure(.needsUnlock)))
+        rig.engine.setPermission("ask", for: "c1", unlock: nil)
+        #expect(rig.store.state(of: .permission("c1")).failure?.reason == .needsUnlock)
+        // A change without its modes says nothing about their ranks.
+        rig.link.say(["t": "session.permission.changed", "sessionId": "c1", "mode": "plan", "epoch": 2])
+        #expect(rig.store.permissions["c1"]?.isCurrent == false)
+        #expect(rig.link.all("ask.answer").isEmpty)
+        #expect(rig.link.all("session.permission.set").isEmpty)
+        modes(rig, now: "plan")
+        rig.engine.answer("q1", .choice("Go"), unlock: nil)
+        #expect(rig.link.all("ask.answer").isEmpty)
+        modes(rig, now: "full")
+        rig.engine.answer("q1", .choice("Go"), unlock: nil)
+        #expect(rig.link.all("ask.answer").count == 1)
+        rig.engine.setPermission("ask", for: "c1", unlock: nil)
+        #expect(rig.link.all("session.permission.set").count == 1)
+    }
+
+    /// Its risk is not part of the digest, so the PC has to say it again.
+    @Test func anApprovalFromAnEarlierConnectionNeedsTheUnlock() throws {
+        let item = Rig.approval(more: ["risk": "low"])
+        let (rig, approval) = try waiting(item)
+        #expect(!approval.needsUnlock(for: .allow(.once)))
+        rig.link.onEvent?(.lost)
+        rig.link.onEvent?(.ready)
+        rig.link.forget()
+        rig.engine.answer(approval, .allow(.once), unlock: nil)
+        #expect(rig.store.approval("p1")?.phase == .notSent(.allow(.once), ActionFailure(.needsUnlock)))
+        rig.board([item])
+        rig.engine.answer(try #require(rig.store.approval("p1")), .allow(.once), unlock: nil)
+        #expect(rig.link.all("approval.answer").count == 1)
+    }
+
+    @Test func aQuestionRunsOutByThisPhonesClock() {
+        let rig = Rig.live()
+        let ask: JSONValue = ["t": "ask.request", "sessionId": "c1", "ask": ["id": "q1", "kind": "confirm", "ttlMs": 60_000]]
+        rig.link.say(ask)
+        #expect(rig.store.question("q1")?.deadline == rig.time.addingTimeInterval(60))
+        rig.time += 30
+        rig.link.say(["t": "ask.request", "sessionId": "c1", "ask": ["id": "q1", "kind": "confirm", "ttlMs": 30_500]])
+        #expect(rig.store.question("q1")?.deadline == Date(timeIntervalSince1970: 1_800_000_060))
+        #expect(rig.store.question("q1")?.lifetime == 60)
     }
 
     @Test func fromWaitingToConfirmed() throws {

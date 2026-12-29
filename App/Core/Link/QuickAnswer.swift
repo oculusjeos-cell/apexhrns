@@ -58,7 +58,7 @@ struct QuickAnswer: Sendable {
         case gone(Approval.Outcome?)
         case changed
         /// The PC wants this one answered at the PC, or could not take it from here. With `clock` the PC
-        /// itself says that this phone's clock is off, and what its own shows.
+        /// itself says that this phone's clock is off, and what its own shows. `needs-app`: "Open Apex to answer".
         case refused(code: String?, text: String?, pcTime: Date? = nil)
         /// It never left the phone. Nothing was allowed or denied.
         case notDelivered

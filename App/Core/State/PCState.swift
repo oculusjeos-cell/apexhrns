@@ -72,6 +72,9 @@ struct Permission: Equatable, Sendable {
     var modes: [Mode]
     /// Set while the PC waits for a click there.
     var waiting: Waiting?
+    /// False once the connection it came on is gone, until the PC says it again: the chat may ask more by now.
+    /// Then it is only there to be shown, and no rule counts on it.
+    var isCurrent = true
 
     struct Waiting: Equatable, Sendable {
         var mode: String
@@ -83,7 +86,7 @@ struct Permission: Equatable, Sendable {
 
     /// Face ID or the passcode comes first, unless the new mode is known to be stricter than the one now.
     func needsUnlock(toSwitchTo mode: String) -> Bool {
-        guard let new = modes.first(where: { $0.id == mode })?.rank, let current = rank else { return true }
+        guard isCurrent, let new = modes.first(where: { $0.id == mode })?.rank, let current = rank else { return true }
         return new >= current
     }
 }

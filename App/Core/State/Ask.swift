@@ -69,6 +69,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     var receivedAt: Date
     /// The input is not what was shown a moment ago: the person must read it again.
     var hasChanged = false
+    /// False once the connection it came on is gone, until the PC says it again.
+    var isCurrent = true
     var phase: Phase = .waiting
 
     enum Scope: String, CaseIterable, Sendable {
@@ -85,9 +87,10 @@ struct Approval: Identifiable, Equatable, Sendable {
     }
 
     /// Face ID or the passcode comes first for a yes that lasts, that is risky, or that goes to a sensitive app.
+    /// The digest does not cover the last two, so what an earlier connection said about them does not count.
     func needsUnlock(for decision: Decision) -> Bool {
         guard decision.isYes else { return false }
-        return decision == .allow(.always) || risk == .high || app?.isSensitive == true
+        return decision == .allow(.always) || !isCurrent || risk == .high || app?.isSensitive == true
     }
 
     /// Whether an Allow button may exist at all. Where it may stand is the screen's rule.
@@ -127,18 +130,15 @@ struct Question: Identifiable, Equatable, Sendable {
         case withdrawn
     }
 
-    /// What the PC says about an option that changes how much the chat asks. The field names are provisional.
+    /// The PC's mark on an option that changes what the chat may do.
     struct Effect: Equatable, Sendable {
-        /// The rank of the mode it leads to.
+        /// The rank of the mode it leads to. Nil when it is not about a mode, such as trusting a folder.
         var rank: Int?
-        /// It leads to a mode that asks no more than the one now.
+        /// It lets the chat do more.
         var loosens: Bool?
-
-        var isMarked: Bool { rank != nil || loosens != nil }
 
         /// Only a rank known to be stricter goes free. With the PC's own word that it does not loosen, an equal one does too.
         func needsUnlock(from current: Int?) -> Bool {
-            guard isMarked else { return false }
             guard loosens != true, let rank, let current else { return true }
             return loosens == false ? rank > current : rank >= current
         }
@@ -146,18 +146,22 @@ struct Question: Identifiable, Equatable, Sendable {
 
     let id: String
     var chatID: Chat.ID?
-    /// By option, for the options that have one.
-    var effects: [String: Effect] = [:]
+    /// The PC's fingerprint of the whole question, for an answer from a notification. Not sent with any other.
+    var digest: String?
+    /// One for each option, in the same order. Nil for an option that changes nothing, empty when the PC marked none.
+    var marks: [Effect?] = []
     var title: String?
     /// Markdown.
     var message: String?
     var shape: Shape
     var askedAt: Date
-    /// Nil today: questions carry no deadline yet.
+    /// By this phone's clock. Nil when the PC sent none.
     var deadline: Date?
     var lifetime: TimeInterval?
     /// The person chose Later. It stays, as a pill.
     var isSetAside = false
+    /// False once the connection it came on is gone, until the PC says it again.
+    var isCurrent = true
     var phase: Phase = .waiting
 
     var canAnswerHere: Bool {
@@ -175,19 +179,19 @@ struct Question: Identifiable, Equatable, Sendable {
     /// chat's own, nil when the PC has not said. Once one option is marked, only a no and the options as
     /// offered can go without: the PC may read any other words as the marked one.
     func needsUnlock(for answer: Answer, in permission: Permission?) -> Bool {
-        guard effects.values.contains(where: \.isMarked) else { return false }
+        guard !answer.isDecline, !isCurrent || marks.contains(where: { $0 != nil }) else { return false }
         let picked: [String]
         switch answer {
-        case .confirm(let yes): return yes
         case .choice(let option): picked = [option]
         case .choices(let options): picked = options
-        case .text, .form: return true
+        case .confirm, .text, .form: return true
         }
-        guard case .choice(let offered, _, _, _) = shape else { return true }
+        guard isCurrent, case .choice(let offered, _, _, _) = shape, offered.count == marks.count else { return true }
+        let current = permission.flatMap { $0.isCurrent ? $0.rank : nil }
         return picked.contains { option in
-            // By code point: text that only looks the same is not what was offered.
-            guard offered.contains(where: { $0.unicodeScalars.elementsEqual(option.unicodeScalars) }) else { return true }
-            return effects[option]?.needsUnlock(from: permission?.rank) == true
+            // By code point: text that only looks the same is not what was offered. Of two with one name, both count.
+            let places = offered.indices.filter { offered[$0].unicodeScalars.elementsEqual(option.unicodeScalars) }
+            return places.isEmpty || places.contains { marks[$0]?.needsUnlock(from: current) == true }
         }
     }
 }
@@ -215,6 +219,17 @@ enum Answer: Equatable, Sendable {
     enum FieldValue: Equatable, Sendable {
         case text(String)
         case confirm(Bool)
+    }
+
+    /// Says nothing but no, the way the PC reads it. An option called "No" is an option.
+    var isDecline: Bool {
+        switch self {
+        case .confirm(let yes): !yes
+        case .choice(let option): option.isEmpty
+        case .choices(let options): options.isEmpty
+        case .text(let text): text.isEmpty
+        case .form(let values): values.isEmpty
+        }
     }
 }
 

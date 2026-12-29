@@ -106,12 +106,15 @@ struct AlertText: Equatable, Sendable {
 
     private init(question id: String, _ content: JSONValue) {
         let title = Self.text(content["title"]) ?? "Apex has a question"
+        let digest = content["digest"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        // A form never fits, whatever the message says.
+        let isWhole = content["shownInFull"]?.bool == true && digest != nil && content["kind"]?.string != "form"
         self.init(
             title: title, subtitle: Self.text(content["sessionTitle"], 80)?.markingHidden ?? "", body: Self.text(content["message"], 1_000) ?? "Open it to answer.",
             category: .question,
             info: Self.info([
                 "questionId": .string(id), "chatId": content["sessionId"], "title": .string(title.markingHidden),
-                "shownInFull": .bool(content["shownInFull"]?.bool == true),
+                "digest": isWhole ? digest.map { JSONValue.string($0) } : nil, "shownInFull": .bool(isWhole),
                 "deadline": content["deadline"].plausibleTime.map { JSONValue.double(Double($0) / 1_000) },
             ])
         )

@@ -263,6 +263,17 @@ struct AlertTextTests {
         #expect(alert.title == "Which one?")
         #expect(alert.body == "Pick a color")
         #expect(alert.info == ["questionId": "q1", "chatId": "c1", "title": "Which one?", "shownInFull": false])
+        func info(_ more: [String: JSONValue]) throws -> [String: JSONValue]? {
+            try text("question", content.merging(more) { $1 }, collapse: AlertID.question("q1"))?.info
+        }
+        let whole = try info(["shownInFull": true, "digest": "d", "optionMarks": []])
+        #expect(whole?["digest"] == "d")
+        #expect(whole?["shownInFull"] == true)
+        for more in [["shownInFull": true], ["digest": "d"], ["shownInFull": true, "digest": "d", "kind": "form"]] as [[String: JSONValue]] {
+            let cut = try info(more)
+            #expect(cut?["shownInFull"] == false)
+            #expect(cut?["digest"] == nil)
+        }
     }
 
     @Test func theRestHasNoButtons() throws {

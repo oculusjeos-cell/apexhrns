@@ -122,7 +122,9 @@ private extension Inbound {
         case "approvals.state":
             self = .approvals(try ApprovalBoard(f))
         case "ask.request":
-            self = .question(try Question(try f.needObject("ask"), chat: f.id("sessionId")))
+            var question = try Question(try f.needObject("ask"), chat: f.id("sessionId"))
+            question.digest = f.id("digest")
+            self = .question(question)
         case "ask.cancel":
             self = .questionGone(try f.needID("id"))
         case "ask.open":
@@ -548,16 +550,12 @@ private extension Question {
         let kind = try f.needString("kind")
         let allowsOther = f.bool("allowOther") ?? true
         let shape: Shape
-        var effects: [String: Effect] = [:]
+        var options: [String] = []
         switch kind {
         case "confirm": shape = .confirm(yes: f.id("confirmLabel"), no: f.id("cancelLabel"))
         case "choice":
-            var options: [String] = []
-            for item in try f.needArray("options") {
-                guard let option = item.string ?? item["label"]?.string else { throw f.bad("options") }
-                options.append(option)
-                if let effect = Effect(item) { effects[option] = effect.joined(with: effects[option]) }
-            }
+            guard let texts = f.strings("options") else { throw f.bad("options") }
+            options = texts
             shape = .choice(options: options, recommended: f.id("recommended"), several: f.bool("multi") ?? false, allowsOther: allowsOther)
         case "ask": shape = .text(placeholder: f.id("placeholder"))
         case "form":
@@ -570,25 +568,28 @@ private extension Question {
         default: shape = .unknown(kind)
         }
         self.init(
-            id: try f.needID("id"), chatID: chat, effects: effects, title: f.id("title"), message: f.id("message"), shape: shape,
-            askedAt: Date(timeIntervalSince1970: 0)
+            id: try f.needID("id"), chatID: chat, marks: Self.marks(f, options: options.count), title: f.id("title"), message: f.id("message"), shape: shape,
+            askedAt: Date(timeIntervalSince1970: 0), lifetime: f.span("ttlMs").map { max(0, $0) }
         )
+    }
+
+    /// When the list does not fit the options, nobody knows which one is meant, so all of them are.
+    private static func marks(_ f: Fields, options: Int) -> [Effect?] {
+        guard let value = f.values["optionMarks"], value != .null else { return [] }
+        guard let marks = value.array, marks.count == options else {
+            f.note("optionMarks")
+            return Array(repeating: Effect(loosens: true), count: max(1, options))
+        }
+        return marks.map { $0 == .null ? nil : Effect($0) }
     }
 }
 
 private extension Question.Effect {
-    /// Nil when the PC marked nothing. A mark that cannot be read counts as the worst one.
-    init?(_ option: JSONValue) {
-        let rank = option["rank"] ?? .null, loosens = option["loosens"] ?? .null
-        guard rank != .null || loosens != .null else { return nil }
-        let isBroken = (rank != .null && rank.int == nil) || (loosens != .null && loosens.bool == nil)
+    /// What cannot be read counts as the worst one.
+    init(_ mark: JSONValue) {
+        let rank = mark["rank"] ?? .null, loosens = mark["loosens"] ?? .null
+        let isBroken = mark.object == nil || (rank != .null && rank.int == nil) || (loosens != .null && loosens.bool == nil)
         self.init(rank: rank.int.flatMap { Int(exactly: $0) }, loosens: isBroken ? true : loosens.bool)
-    }
-
-    /// Two options with one name cannot be told apart. Unless their marks agree, they count as the worst one.
-    func joined(with other: Self?) -> Self {
-        guard let other, other != self else { return self }
-        return Self(rank: [rank, other.rank].compactMap { $0 }.max(), loosens: true)
     }
 }
 
