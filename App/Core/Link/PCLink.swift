@@ -259,9 +259,7 @@ final class SocketLink: PCLink {
         attempt = nil
         disconnect()
         // The PC took this phone already. With the kept link's own key that would end the kept link.
-        if given.link.channel != nil, given.link.keys != saved?.keys {
-            Task { [line] in _ = await line.send(Farewell.letter, over: given.link) }
-        }
+        if given.link.channel != nil, given.link.keys != saved?.keys { sayGoodbye(over: given.link) }
         onEvent?(.linking(.scanning))
         guard isLinked else { return }
         // The kept link was let go for the attempt.
@@ -318,6 +316,15 @@ final class SocketLink: PCLink {
                 return
             case .done: return erase()
             }
+        }
+    }
+
+    /// To a PC this phone has left already. Nothing waits for it and nothing comes of the answer.
+    private func sayGoodbye(over link: SavedLink) {
+        let letter = Task { [line] in _ = await line.send(Farewell.letter, over: link) }
+        Task { [timing] in
+            try? await Task.sleep(for: timing.farewell)
+            letter.cancel()
         }
     }
 
@@ -431,7 +438,9 @@ final class SocketLink: PCLink {
                             attempt = nil
                             let isSamePC = saved?.fingerprint == link.fingerprint
                             if isSamePC { link.pcName = link.pcName ?? saved?.pcName }
+                            let old = isSamePC ? nil : usable
                             keep(link)
+                            if let old { sayGoodbye(over: old) }
                             onEvent?(.linked(isSamePC: isSamePC, pcName: link.pcName))
                         } else if isNewEpoch {
                             keep(link)

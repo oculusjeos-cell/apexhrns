@@ -1139,6 +1139,53 @@ struct LinkTests {
         #expect(pc.letters.isEmpty)
     }
 
+    /// The old PC hears that it was replaced. Whatever it says, the new link stands and the old one is gone.
+    @Test(arguments: ["yes", "failed", "silent"])
+    func aReplacedPCIsTold(answer: String) async throws {
+        let old = ScriptedPC()
+        let toOld = DirectLine(relay: old, vault: vault, pause: .zero)
+        let first = SocketLink(signIn: old, transport: old, vault: vault, line: toOld, label: "Test phone")
+        let firstEars = Ears(first)
+        first.link(with: try LinkCode(old.code))
+        try #require(await eventually { firstEars.readies == 1 })
+        first.disconnect()
+        let before = try #require(vault.content)
+        #expect(before.fingerprint == old.fingerprint)
+
+        old.letterAnswer = switch answer {
+        case "yes": .sealed(["ok": true])
+        case "failed": .sealed(["ok": false, "code": "failed", "error": "Disk full."])
+        default: .silence(.seconds(3))
+        }
+        var timing = LinkTiming()
+        timing.farewell = .milliseconds(300)
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: toOld, label: "Test phone", timing: timing)
+        let ears = Ears(link)
+        pc.greets = false
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { pc.greetings.count == 1 })
+        // Not before the new link is finished.
+        #expect(old.letters.isEmpty)
+        #expect(vault.content == before)
+        pc.say(["t": "ready", "app": "apex", "version": "4.2.0"])
+        #expect(await eventually { ears.readies == 1 })
+        #expect(await eventually { old.letters.count == 1 })
+        #expect(old.letters.first?.payload == Self.letter)
+        #expect(old.letters.first.map { "dk." + $0.phone } == old.clients.first)
+
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(ears.linked == [false])
+        #expect(ears.unlinks == 0 && ears.failedUnlinks.isEmpty && ears.removals.isEmpty)
+        let now = try #require(vault.content)
+        #expect(now.fingerprint == pc.fingerprint)
+        #expect(now.keys != before.keys)
+        link.send(["t": "after", "id": "1"])
+        #expect(await eventually { pc.types == ["after"] })
+        #expect(pc.connections == 1)
+        #expect(pc.letters.isEmpty)
+        link.disconnect()
+    }
+
     // MARK: Giving up a link the PC already took
 
     private static let otherPC = SavedLink(
