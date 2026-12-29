@@ -750,6 +750,7 @@ struct EngineAskTests {
     @Test(arguments: [
         (["risk": "high"], .once), (["scopes": ["once", "always"]], .always), (["app": ["id": "ledger", "sensitive": true]], .once),
         (["lasting": true], .once), (["lasting": .null], .once), (["lasting": "no"], .once),
+        (["warning": "Outside the folder"], .once), (["warning": .null], .once), (["warning": 0], .once),
     ] as [([String: JSONValue], Approval.Scope)])
     func aYesThatNeedsTheUnlockWaitsForIt(more: [String: JSONValue], scope: Approval.Scope) throws {
         let (rig, approval) = try waiting(Rig.approval(more: ["risk": "low"].merging(more) { $1 }))

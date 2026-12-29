@@ -76,7 +76,7 @@ struct CodecTests {
     @Test(arguments: known)
     func survivesEveryBrokenField(_ text: String) throws {
         let message = try #require(try JSONValue(parsing: text).object)
-        let junks: [JSONValue] = [.null, [], [:], "", -1, 1.5, true, ["x": ["y"]], [.null, 3]]
+        let junks: [JSONValue] = [.null, [], [:], "", -1, .double(1.5), true, ["x": ["y"]], [.null, 3]]
         for key in message.keys {
             for junk in junks {
                 var broken = message

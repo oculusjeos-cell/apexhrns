@@ -95,11 +95,11 @@ struct Approval: Identifiable, Equatable, Sendable {
     /// For every rule about a quick Allow. Not `warning != nil`, which misses one that could not be read.
     var hasWarning: Bool { warning != nil || isWarningUnknown }
 
-    /// Face ID or the passcode comes first for a yes that lasts, that is risky, or that goes to a sensitive app.
+    /// Face ID or the passcode comes first for a yes that lasts, that is risky or warned about, or that goes to a sensitive app.
     /// What an earlier connection said does not count.
     func needsUnlock(for decision: Decision) -> Bool {
         guard decision.isYes else { return false }
-        return decision == .allow(.always) || isLasting || !isCurrent || risk == .high || app?.isSensitive == true
+        return decision == .allow(.always) || isLasting || hasWarning || !isCurrent || risk == .high || app?.isSensitive == true
     }
 
     /// Whether an Allow button may exist at all. Where it may stand is the screen's rule.
