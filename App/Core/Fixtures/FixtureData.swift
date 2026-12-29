@@ -331,15 +331,17 @@ struct FixtureData {
     static let openedFolder = #"D:\Entwürfe 2027\Rechnungen für Müller & Söhne\Neue Ablage (Kopie)\Quartal 3"#
 
     func folderApproval() -> Approval {
-        lowApproval {
-            $0.id = "approval-folder"
-            $0.tool = "Write"
-            $0.title = "Write a file"
-            $0.effect = "Writes outside the project folder"
-            $0.fields = [Approval.Field(name: "file_path", value: Self.openedFolder + #"\übersicht.md"#)]
-            $0.isLasting = true
-            $0.warning = "Opens \(Self.openedFolder) for writing until Apex restarts."
-        }
+        var approval = Approval(
+            id: "approval-folder", chatID: main, tool: "Write", title: "Write a file",
+            effect: "Writes outside the project folder", risk: .low,
+            fields: [Approval.Field(name: "file_path", value: Self.openedFolder + #"\übersicht.md"#)],
+            isComplete: true, desktopOnly: false, shownInFull: true,
+            digest: String(repeating: "d4", count: 32), deadline: now.addingTimeInterval(42), lifetime: 60,
+            receivedAt: ago(18)
+        )
+        approval.isLasting = true
+        approval.warning = "Opens \(Self.openedFolder) for writing until Apex restarts."
+        return approval
     }
 
     func appApproval() -> Approval {
