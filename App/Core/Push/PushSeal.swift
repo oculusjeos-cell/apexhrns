@@ -28,6 +28,7 @@ enum PushSeal {
     }
 
     static func collapseID(_ parts: String...) -> String { short(["apex/push-collapse/v1"] + parts) }
+    /// The thread identifier of everything about one chat. The chat's own ID never goes through Apple.
     static func chatReference(_ chat: String) -> String { short(["apex/push-session/v1", chat]) }
 
     private static func short(_ parts: [String]) -> String {

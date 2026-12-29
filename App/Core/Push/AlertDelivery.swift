@@ -21,7 +21,8 @@ enum AlertDelivery {
         result.title = text.title
         result.subtitle = text.subtitle
         result.body = text.body.escapingPercent
-        if let chat = text.info["chatId"]?.string { result.threadIdentifier = chat }
+        // The name the PC gives the group too, so an alert that did not open and one that ends another stay with their chat.
+        if let chat = text.info["chatId"]?.string { result.threadIdentifier = PushSeal.chatReference(chat) }
         if let key = setup.proofKey {
             result.categoryIdentifier = text.category?.rawValue ?? ""
             result.userInfo = VerifiedAlert.userInfo(text.info, text.category, key: key)

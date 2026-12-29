@@ -4,7 +4,8 @@ import Foundation
 struct AlertReach: Equatable, Sendable {
     enum State: Equatable, Sendable {
         case on, off
-        /// For example `no-key` when the PC has no push key yet, or `token-refused`.
+        /// `no-key`, `key-refused`, `token-refused`, `apple-unreachable`, `save-failed`, `invalid`, `unsupported` or `failed`,
+        /// `unreadable` from this phone, and whatever a newer PC says. None of them is ever on.
         case refused(code: String, text: String?)
     }
 

@@ -30,7 +30,7 @@ struct Approval: Identifiable, Equatable, Sendable {
 
     enum Outcome: String, Sendable {
         case allowed, denied
-        /// Nobody answered in time, or the work was stopped. Nothing ran.
+        /// Nobody answered in time, or the work was stopped: see `wasStopped`. Nothing ran.
         case expired
         /// It left the PC's list without a word on how.
         case unknown
@@ -78,6 +78,8 @@ struct Approval: Identifiable, Equatable, Sendable {
     /// False once the connection it came on is gone, until the PC says it again.
     var isCurrent = true
     var phase: Phase = .waiting
+    /// It ended because its work was stopped, and not because the time ran out.
+    var wasStopped = false
 
     enum Scope: String, CaseIterable, Sendable {
         case once, always, never
@@ -135,7 +137,7 @@ struct Question: Identifiable, Equatable, Sendable {
 
     enum Ending: Equatable, Sendable {
         case answeredHere
-        /// Answered on the PC, stopped, or out of time. The PC does not say which.
+        /// Answered on the PC, stopped, or out of time, or an earlier answer from here did arrive. The PC does not say which.
         case withdrawn
     }
 

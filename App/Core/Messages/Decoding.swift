@@ -434,6 +434,7 @@ private extension Reply {
             subject = try f.needID("approvalId")
             outcome = f.id("outcome")
             by = f.id("by")
+            wasStopped = f.bool("stopped") == true
         case "ask.answer.result": subject = try f.needID("askId")
         case "worker.action.result":
             subject = f.id("workerId")
@@ -487,7 +488,7 @@ private extension ApprovalBoard {
         closed = f.list("closed") { item, _ in
             Closed(
                 id: try item.needID("id"), outcome: item.string("outcome").flatMap { Approval.Outcome(rawValue: $0) } ?? .unknown,
-                by: item.string("by").flatMap { Approval.Actor(rawValue: $0) }
+                by: item.string("by").flatMap { Approval.Actor(rawValue: $0) }, wasStopped: item.bool("stopped") == true
             )
         } ?? []
     }
