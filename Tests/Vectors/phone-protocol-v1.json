@@ -1,6 +1,6 @@
 {
   "name": "apex-phone-protocol",
-  "version": 3,
+  "version": 4,
   "about": "Made by mobile-portal/vectors/generate.mjs from the desktop code. All keys are throwaway. Verify signatures, compare everything else. Text is given as written and as UTF-8 hex; the hex wins.",
   "keys": {
     "desktopSigning": {
@@ -258,6 +258,7 @@
       "expiresAtSeconds": 1800000300,
       "name": "Desk & Büro",
       "fingerprint": "RLmJFMGtex_CbSuAWWcKpNciiHYxqIKnc1sCSAVBqoI",
+      "checkCode": "8JWR J561",
       "fingerprintInputHex": "617065782f6465736b746f702d6964656e746974792f7631000486e2011eaba5671d872d8e4dfa510af78571f7613e95769bf9327ffd05f15ee65a69ca6a5ac80ed91dbe1eaeb5e3fd7e9c6ad47ac7a4d65bef6a452e8e64f4010494ed5e4a941d04f97cb40ef44d06d8966286ada44c2df950bacb5625e0b6cd0ea88a568a6f3df96ea638c0164bae9d30f6f8e9d1ddb4fbb3f894ae1cc0ee99e8",
       "relayPart": "3GGooR2TTvCniEZmD-XN8qh4PQ7uqLo-V3oUflRq3xc",
       "relayPartHash": "vThvxb6RlM-SgqQKAbfaf1uEycGSWgl1kbutv1c6SK4",

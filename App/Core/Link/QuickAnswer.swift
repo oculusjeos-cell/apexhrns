@@ -71,13 +71,15 @@ struct QuickAnswer: Sendable {
     let line: DirectLine
 
     /// Allow needs the whole request on screen and its digest, so without them nothing is sent.
-    /// Neither is an Allow for a request that never ends. Only once or deny: the wider answers need the app.
-    func answer(_ approval: Approval.ID, allow: Bool, digest: String?, shownInFull: Bool, deadline: Date?) async -> Result {
+    /// Neither is an Allow for a request that never ends, or for one whose yes lasts longer than this call.
+    /// Only for this once, so no scope is ever sent: the wider answers need the app.
+    func answer(_ approval: Approval.ID, allow: Bool, digest: String?, shownInFull: Bool, deadline: Date?, isLasting: Bool) async -> Result {
         let digest = digest.flatMap { $0.isEmpty ? nil : $0 }
+        guard !allow || !isLasting else { return .refused(code: "needs-app", text: nil) }
         guard !allow || (shownInFull && digest != nil) else { return .refused(code: "incomplete", text: nil) }
         guard !allow || deadline != nil || !AlertText.allowNeedsDeadline else { return .refused(code: "no-deadline", text: nil) }
         var payload: [String: JSONValue] = [
-            "type": "approval.answer", "approvalId": .string(approval), "decision": allow ? "allow" : "deny", "scope": "once", "shownInFull": .bool(shownInFull),
+            "type": "approval.answer", "approvalId": .string(approval), "decision": allow ? "allow" : "deny", "shownInFull": .bool(shownInFull),
         ]
         if let digest { payload["digest"] = .string(digest) }
         return switch await line.send(.object(payload)) {

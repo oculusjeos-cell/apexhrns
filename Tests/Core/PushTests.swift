@@ -174,6 +174,13 @@ struct PushDeskTests {
     }
 }
 
+/// Pushes what follows out of sight.
+private let gap = String(repeating: " ", count: 200)
+
+/// Both keep the long lists below quick to compile.
+private func many(_ text: String, _ count: Int) -> JSONValue { .string(String(repeating: text, count: count)) }
+private func far(_ start: String, _ end: String, by count: Int = 200) -> JSONValue { .string(start + String(repeating: " ", count: count) + end) }
+
 /// The bytes are provisional, the rules are not.
 @Suite("Notifications: what they say")
 struct AlertTextTests {
@@ -188,7 +195,7 @@ struct AlertTextTests {
 
     private static let whole: [String: JSONValue] = [
         "approvalId": "p1", "scopes": ["once"], "digest": "d1", "sessionId": "c1", "sessionTitle": "storefront", "toolName": "Bash", "title": "Run a command",
-        "effect": "Runs it", "risk": "low", "fields": [["name": "command", "value": "npm test"]], "complete": true, "desktopOnly": false,
+        "effect": "Runs it", "risk": "low", "fields": [["name": "command", "value": "npm test"]], "complete": true, "desktopOnly": false, "lasting": false, "warning": "",
         "deadline": 1_800_000_300_000, "sentAt": 1_800_000_000_000, "shownInFull": true,
     ]
 
@@ -221,6 +228,8 @@ struct AlertTextTests {
         #expect(alert.category == .full)
         #expect(alert.info["highRisk"] == false)
         #expect(alert.info["app"] == false)
+        #expect(alert.info["lasting"] == false)
+        #expect(alert.info["warned"] == false)
         let info = VerifiedAlert.userInfo(alert.info, alert.category, key: Data(repeating: 1, count: 32))
         #expect(info["approvalId"] as? String == "p1")
         #expect(info["digest"] as? String == "d1")
@@ -233,15 +242,18 @@ struct AlertTextTests {
     /// Each of these alone takes the Allow button away.
     @Test(arguments: [
         ["complete": false], ["complete": nil], ["shownInFull": false], ["shownInFull": "true"], ["digest": nil], ["digest": ""], ["risk": "high"], ["risk": nil],
-        ["desktopOnly": true], ["desktopOnly": nil], ["app": ["id": "mail"]], ["deadline": nil], ["deadline": .null], ["deadline": 0], ["fields": nil],
-        ["fields": [["name": "command"]]], ["fields": [["name": "command", "value": .string(String(repeating: "a", count: 501))]]],
-        ["fields": [["name": "command", "value": .string(String(repeating: "\n", count: 10))]]],
+        ["desktopOnly": true], ["desktopOnly": nil], ["lasting": true], ["lasting": nil], ["lasting": .null], ["lasting": "false"],
+        ["warning": "Outside the folder"], ["warning": nil], ["warning": .null], ["warning": false], ["warning": " "], ["app": ["id": "mail"]], ["deadline": nil], ["deadline": .null], ["deadline": 0], ["fields": nil],
+        ["fields": [["name": "command"]]], ["fields": [["name": "command", "value": many("a", 501)]]],
+        ["fields": [["name": "command", "value": many("\n", 10)]]],
         ["fields": [["name": "command", "value": "ls \u{202e}txt"]]], ["fields": [["name": "command", "value": "ls \u{200b}x"]]],
         ["fields": [["name": "command", "value": "date +%s"]]], ["title": "Use 100%"], ["title": "Use %\u{301}s"],
         ["fields": [["name": "command", "value": "date +%\u{301}s"]]], ["fields": [["name": "command", "value": "ls \u{3164}x"]]],
-        ["fields": [["name": "command", "value": .string("a" + String(repeating: "\u{301}", count: 3))]]],
+        ["fields": [["name": "command", "value": "a\u{301}\u{301}\u{301}"]]],
         ["fields": [["name": "text", "value": "a\npath: b.txt"], ["name": "path", "value": "c.txt"]]],
-        ["title": "Run\u{0}"], ["title": .string(String(repeating: "a", count: 81))], ["fields": [], "effect": ""],
+        ["title": "Run\u{0}"], ["title": many("a", 81)], ["title": far("Run", "and more")], ["title": 5], ["title": "  "],
+        ["title": far("Run", "and more", by: 60)], ["title": "", "toolName": far("Bash", "x")],
+        ["fields": [["name": "command", "value": far("ls", "x")]]], ["fields": [], "effect": far("Runs it", "x")], ["fields": [], "effect": ""],
     ] as [[String: JSONValue?]])
     func anyDoubtTakesTheYesAway(changes: [String: JSONValue?]) throws {
         #expect(try approval(changes).category == .limited)
@@ -293,8 +305,9 @@ struct AlertTextTests {
     /// Each of these alone means that not all of it was read.
     @Test(arguments: [
         ["shownInFull": false], ["shownInFull": "true"], ["shownInFull": nil], ["digest": nil], ["digest": ""], ["message": nil], ["message": ""],
-        ["message": "100%"], ["message": "Pick %\u{301}s"], ["message": "Pick\u{200b}"], ["message": .string(String(repeating: "a", count: 1_001))],
-        ["message": "Pick\n\u{2022} Green"], ["title": "Use 100%"], ["title": 5], ["title": .string(String(repeating: "a", count: 81))], ["title": "A\u{3164}"],
+        ["message": "100%"], ["message": "Pick %\u{301}s"], ["message": "Pick\u{200b}"], ["message": many("a", 1_001)],
+        ["message": "Pick\n\u{2022} Green"], ["message": far("Pick", "x")], ["title": far("Which", "x")], ["title": "  "],
+        ["options": ["Red", far("Blue", "x")]], ["title": "Use 100%"], ["title": 5], ["title": many("a", 81)], ["title": "A\u{3164}"],
         ["options": ["Red", "Bl\u{202e}ue"]], ["options": ["Red", ""]], ["options": ["Red", 1]], ["options": ["Red", "50%"]], ["options": ["Red", "Blue\nGreen"]],
         ["options": []], ["options": nil], ["options": "Red"], ["options": .array(Array(repeating: "Red", count: 40)), "optionMarks": nil],
         ["optionMarks": [.null, ["loosens": true]]], ["optionMarks": [.null, ["rank": 0]]], ["optionMarks": [.null]], ["optionMarks": []], ["optionMarks": false],
@@ -360,6 +373,31 @@ struct AlertTextTests {
         #expect(Array("%\u{301}s".escapingPercent.unicodeScalars) == Array("%%\u{301}s".unicodeScalars))
     }
 
+    @Test func aWarningIsShownFirst() throws {
+        let alert = try approval(["warning": "Outside the folder"])
+        #expect(alert.body == "Outside the folder\nnpm test")
+        #expect(alert.info["shownInFull"] == true)
+        #expect(alert.info["warned"] == true)
+        // It goes through the same rule as the rest, and what hides in it is written out.
+        for bad in ["100%", "Out" + gap + "x", "Out\nside", String(repeating: "a", count: 501)] {
+            #expect(try approval(["warning": .string(bad)]).info["shownInFull"] == false)
+        }
+        #expect(try approval(["warning": "Out\u{200b}side"]).body.hasPrefix("Out<U+200B>side"))
+        // One that is no text is not shown, and still counts.
+        let unreadable = try approval(["warning": 5])
+        #expect(unreadable.body == "npm test")
+        #expect(unreadable.info["warned"] == true)
+        #expect(try approval(["fields": [["name": "warning", "value": "x"]]]).category == .full)
+    }
+
+    @Test func aTitleThatIsNoTextGetsTheGeneralOne() throws {
+        #expect(try approval(["title": 5]).title == "Apex needs you")
+        #expect(try question(["title": 5]).title == "Apex has a question")
+        // None at all hides nothing.
+        #expect(try question(["title": nil]).info["shownInFull"] == true)
+        #expect(try approval(["title": nil]).category == .full)
+    }
+
     // MARK: What the extension hands on, and what the app takes from it
 
     private func incoming(_ apex: JSONValue?) throws -> UNNotificationContent {
@@ -369,7 +407,7 @@ struct AlertTextTests {
         content.categoryIdentifier = "APPROVAL_FULL"
         content.userInfo = [
             "approvalId": "forged", "digest": "forged", "chatId": "forged", "questionId": "forged", "title": "Forged", "deadline": 4e9,
-            "shownInFull": true, "highRisk": false, "app": false, "proof": "forged",
+            "shownInFull": true, "highRisk": false, "app": false, "lasting": false, "warned": false, "proof": "forged",
         ]
         if let apex { content.userInfo["apex"] = try JSONSerialization.jsonObject(with: apex.data) }
         return content
@@ -406,7 +444,15 @@ struct AlertTextTests {
         #expect(alert.questionID == nil)
         #expect(alert.title == "Run a command")
         #expect(alert.deadline == Date(timeIntervalSince1970: 1_800_000_300))
-        #expect(alert.shownInFull && !alert.isHighRisk && !alert.involvesApp && alert.canAllow)
+        #expect(alert.shownInFull && !alert.isHighRisk && !alert.involvesApp && !alert.isLasting && !alert.hasWarning && alert.canAllow)
+        let warned = try delivered(["warning": "Outside the folder"], vault: vault)
+        let careful = try #require(VerifiedAlert(userInfo: warned.userInfo, categoryIdentifier: warned.categoryIdentifier, vault: vault))
+        #expect(careful.category == .limited)
+        #expect(careful.hasWarning && !careful.canAllow)
+        let lasting = try delivered(["lasting": true], vault: vault)
+        let kept = try #require(VerifiedAlert(userInfo: lasting.userInfo, categoryIdentifier: lasting.categoryIdentifier, vault: vault))
+        #expect(kept.category == .limited)
+        #expect(kept.isLasting && !kept.canAllow)
 
         let risky = try delivered(["risk": "high", "app": ["id": "mail"]], vault: vault)
         let limited = try #require(VerifiedAlert(userInfo: risky.userInfo, categoryIdentifier: risky.categoryIdentifier, vault: vault))
@@ -418,7 +464,7 @@ struct AlertTextTests {
         let vault = MemoryNotifyVault(setup), content = try delivered(vault: vault)
         for (name, value) in [
             ("approvalId", "p2"), ("digest", "d2"), ("chatId", "c2"), ("questionId", "q"), ("title", "Harmless"), ("deadline", 4e9), ("deadline", Double.nan),
-            ("shownInFull", false), ("shownInFull", "yes"), ("highRisk", true), ("app", true), ("closed", true), ("proof", ""), ("proof", "AAAA"),
+            ("shownInFull", false), ("shownInFull", "yes"), ("highRisk", true), ("app", true), ("lasting", true), ("warned", true), ("closed", true), ("proof", ""), ("proof", "AAAA"),
         ] as [(String, Any)] {
             var info = content.userInfo
             info[name] = value

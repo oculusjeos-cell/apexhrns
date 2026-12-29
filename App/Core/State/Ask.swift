@@ -66,6 +66,12 @@ struct Approval: Identifiable, Equatable, Sendable {
     /// What the PC offers besides Deny, from narrow to wide.
     var scopes: [Scope] = [.once]
     var app: App?
+    /// A plain yes reaches past this one call, for example to a folder for the rest of the chat. `scopes` does not say so.
+    var isLasting = false
+    /// What the PC warns about, to be shown with the request. Nil when there is nothing.
+    var warning: String?
+    /// The PC sent no warning that can be read, and also not that there is none.
+    var isWarningUnknown = false
     var receivedAt: Date
     /// The input is not what was shown a moment ago: the person must read it again.
     var hasChanged = false
@@ -86,11 +92,14 @@ struct Approval: Identifiable, Equatable, Sendable {
         var isYes: Bool { self == .allow(.once) || self == .allow(.always) }
     }
 
+    /// For every rule about a quick Allow. Not `warning != nil`, which misses one that could not be read.
+    var hasWarning: Bool { warning != nil || isWarningUnknown }
+
     /// Face ID or the passcode comes first for a yes that lasts, that is risky, or that goes to a sensitive app.
-    /// The digest does not cover the last two, so what an earlier connection said about them does not count.
+    /// What an earlier connection said does not count.
     func needsUnlock(for decision: Decision) -> Bool {
         guard decision.isYes else { return false }
-        return decision == .allow(.always) || !isCurrent || risk == .high || app?.isSensitive == true
+        return decision == .allow(.always) || isLasting || !isCurrent || risk == .high || app?.isSensitive == true
     }
 
     /// Whether an Allow button may exist at all. Where it may stand is the screen's rule.

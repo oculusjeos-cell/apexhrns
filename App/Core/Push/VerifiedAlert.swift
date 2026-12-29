@@ -32,9 +32,15 @@ struct VerifiedAlert: Equatable, Sendable {
     /// It wants to use an app on the PC. Also when the PC did not say.
     var involvesApp: Bool { info["app"]?.bool != false }
 
+    /// A yes reaches past this one call. Also when the PC did not say.
+    var isLasting: Bool { info["lasting"]?.bool != false }
+
+    /// The alert carries a warning. Also when the PC did not say that there is none.
+    var hasWarning: Bool { info["warned"]?.bool != false }
+
     /// Whether an Allow on this alert may be sent.
     var canAllow: Bool {
-        category == .full && approvalID != nil && digest != nil && shownInFull && !isHighRisk && !involvesApp
+        category == .full && approvalID != nil && digest != nil && shownInFull && !isHighRisk && !involvesApp && !isLasting && !hasWarning
             && (deadline != nil || !AlertText.allowNeedsDeadline)
     }
 
@@ -48,7 +54,7 @@ struct VerifiedAlert: Equatable, Sendable {
 extension VerifiedAlert {
     private static let proof = "proof"
     private static let texts = ["approvalId", "questionId", "chatId", "digest", "title"]
-    private static let flags = ["shownInFull", "highRisk", "app", "closed"]
+    private static let flags = ["shownInFull", "highRisk", "app", "lasting", "warned", "closed"]
 
     static func userInfo(_ info: [String: JSONValue], _ category: AlertText.Category?, key: Data) -> [String: Any] {
         var result = info.compactMapValues { value -> Any? in
@@ -63,7 +69,7 @@ extension VerifiedAlert {
     }
 
     private static func signed(_ info: [String: JSONValue], _ category: AlertText.Category?) -> Data {
-        JSONValue.array(["apex/alert/v1", category.map { .string($0.rawValue) } ?? .null, .object(info)]).data
+        JSONValue.array(["apex/alert/v1", category.map { JSONValue.string($0.rawValue) } ?? .null, .object(info)]).data
     }
 
     /// Exactly what `userInfo` wrote. Nil when a value is of another kind.

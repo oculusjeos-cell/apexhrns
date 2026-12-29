@@ -67,7 +67,7 @@ final class Rig {
     nonisolated static func approval(_ id: String = "p1", digest: String = "d1", left: JSONValue = 60_000, chat: JSONValue = "c1", more: [String: JSONValue] = [:]) -> JSONValue {
         .object([
             "id": .string(id), "sessionId": chat, "toolName": "Bash", "title": "Run a command", "effect": "Runs it", "risk": "high",
-            "fields": [["name": "command", "value": .string("ls \(digest)")]], "complete": true, "desktopOnly": false, "digest": .string(digest), "ttlMs": left,
+            "fields": [["name": "command", "value": .string("ls \(digest)")]], "complete": true, "desktopOnly": false, "lasting": false, "warning": "", "digest": .string(digest), "ttlMs": left,
         ].merging(more) { $1 })
     }
 }
@@ -747,9 +747,12 @@ struct EngineAskTests {
     }
 
     /// The last gate is in the engine: a screen that forgets to ask changes nothing on the PC.
-    @Test(arguments: [("high", nil, .once), ("low", nil, .always), ("low", ["id": "ledger", "sensitive": true], .once)] as [(String, JSONValue?, Approval.Scope)])
-    func aYesThatNeedsTheUnlockWaitsForIt(risk: String, app: JSONValue?, scope: Approval.Scope) throws {
-        let (rig, approval) = try waiting(Rig.approval(more: ["risk": .string(risk), "scopes": ["once", "always"], "app": app ?? .null]))
+    @Test(arguments: [
+        (["risk": "high"], .once), (["scopes": ["once", "always"]], .always), (["app": ["id": "ledger", "sensitive": true]], .once),
+        (["lasting": true], .once), (["lasting": .null], .once), (["lasting": "no"], .once),
+    ] as [([String: JSONValue], Approval.Scope)])
+    func aYesThatNeedsTheUnlockWaitsForIt(more: [String: JSONValue], scope: Approval.Scope) throws {
+        let (rig, approval) = try waiting(Rig.approval(more: ["risk": "low"].merging(more) { $1 }))
         let decision = Approval.Decision.allow(scope)
         #expect(approval.needsUnlock(for: decision))
         rig.engine.answer(approval, decision, unlock: nil)
@@ -843,7 +846,7 @@ struct EngineAskTests {
         #expect(rig.link.all("session.permission.set").count == 1)
     }
 
-    /// Its risk is not part of the digest, so the PC has to say it again.
+    /// The PC has to say again how risky it is.
     @Test func anApprovalFromAnEarlierConnectionNeedsTheUnlock() throws {
         let item = Rig.approval(more: ["risk": "low"])
         let (rig, approval) = try waiting(item)

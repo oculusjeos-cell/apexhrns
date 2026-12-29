@@ -522,11 +522,12 @@ struct QuickAnswerTests {
         let relay = ScriptedRelay { _, _ in ["ok": false, "code": "not-delivered"] }
         let quick = Self.quick(relay, MemoryVault(link))
         for (digest, shown) in [("d1", false), (nil, true), ("", true)] as [(String?, Bool)] {
-            #expect(await quick.answer("p1", allow: true, digest: digest, shownInFull: shown, deadline: Self.soon) == .refused(code: "incomplete", text: nil))
+            #expect(await quick.answer("p1", allow: true, digest: digest, shownInFull: shown, deadline: Self.soon, isLasting: false) == .refused(code: "incomplete", text: nil))
         }
-        #expect(await quick.answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: nil) == .refused(code: "no-deadline", text: nil))
+        #expect(await quick.answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: nil, isLasting: false) == .refused(code: "no-deadline", text: nil))
+        #expect(await quick.answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: true) == .refused(code: "needs-app", text: nil))
         #expect(relay.calls.isEmpty)
-        #expect(await quick.answer("p1", allow: false, digest: nil, shownInFull: false, deadline: nil) == .notConfirmed())
+        #expect(await quick.answer("p1", allow: false, digest: nil, shownInFull: false, deadline: nil, isLasting: false) == .notConfirmed())
         #expect(relay.calls.count == 1)
     }
 
@@ -534,7 +535,7 @@ struct QuickAnswerTests {
     @Test(arguments: ["not-delivered", "unlinked", "clock", "rate-limited", "bad-message", "bad-signature", "no-answer", "message-reused", "offline", ""])
     func aRefusalFromTheRelayIsNoProof(code: String) async {
         let relay = ScriptedRelay { _, _ in ["ok": false, "code": .string(code), "now": .int(Date.now.milliseconds + 200_000)] }
-        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notConfirmed(clockHint: code == "clock"))
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notConfirmed(clockHint: code == "clock"))
     }
 
     /// The first try left the phone, so being offline later changes nothing.
@@ -544,7 +545,7 @@ struct QuickAnswerTests {
             let call = calls.withLock { $0 += 1; return $0 }
             throw call == 1 ? RelayProblem.network : RelayProblem.offline
         }
-        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notConfirmed())
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notConfirmed())
     }
 
     /// A relay that names another time gets no second answer, and never one with its own time in it.
@@ -552,7 +553,7 @@ struct QuickAnswerTests {
         let phone = Date(timeIntervalSince1970: 1_800_000_000)
         let relay = ScriptedRelay { _, _ in ["ok": false, "code": "clock", "now": .int(phone.milliseconds + 600_000)] }
         let line = DirectLine(relay: relay, vault: MemoryVault(link), now: { phone }, pause: .zero)
-        #expect(await QuickAnswer(line: line).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notConfirmed(clockHint: true))
+        #expect(await QuickAnswer(line: line).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notConfirmed(clockHint: true))
         #expect(relay.calls.map { $0.1["ts"]?.int } == [phone.milliseconds])
     }
 
@@ -573,20 +574,20 @@ struct QuickAnswerTests {
 
     @Test func offlineIsCertain() async {
         let relay = ScriptedRelay { _, _ in throw RelayProblem.offline }
-        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notDelivered)
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notDelivered)
         #expect(relay.calls.count == 3)
     }
 
     @Test func aRelayCannotSayYes() async {
         let relay = ScriptedRelay { _, _ in ["ok": true, "outcome": "allowed"] }
-        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notConfirmed())
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notConfirmed())
     }
 
     @Test func beforeTheFirstUnlockNothingIsSent() async {
         let relay = ScriptedRelay { _, _ in ["ok": true] }
         let vault = MemoryVault(link)
         vault.lock(true)
-        #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notDelivered)
+        #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notDelivered)
         #expect(relay.calls.isEmpty)
     }
 
@@ -609,7 +610,7 @@ struct QuickAnswerTests {
     private func answer(_ fields: [String: JSONValue]) async throws -> QuickAnswer.Result {
         let pc = pc, phone = try link.keys.open().exchangePublicKey
         let relay = ScriptedRelay { _, json in try Self.reply(json, pc: pc, phone: phone, fields) }
-        return await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon)
+        return await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false)
     }
 
     @Test func whatThePCSays() async throws {
@@ -626,7 +627,7 @@ struct QuickAnswerTests {
 
     @Test func theSameMessageGoesAgainAFewTimes() async throws {
         let relay = ScriptedRelay { _, _ in ["ok": false, "code": "no-answer"] }
-        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: false, digest: "d1", shownInFull: true, deadline: Self.soon) == .notConfirmed())
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: false, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notConfirmed())
         #expect(relay.calls.count == 3)
         #expect(relay.calls.allSatisfy { $0.1 == relay.calls[0].1 })
     }
@@ -634,7 +635,7 @@ struct QuickAnswerTests {
     @Test func aReplyFromSomeoneElseIsNoYes() async throws {
         let phone = try link.keys.open().exchangePublicKey
         let relay = ScriptedRelay { _, json in try Self.reply(json, pc: SoftwareKeys(), phone: phone, ["ok": true]) }
-        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notConfirmed())
+        #expect(await Self.quick(relay, MemoryVault(link)).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notConfirmed())
     }
 
     @Test func aPhoneThatIsNotLinkedAsksNobody() async {
@@ -642,7 +643,7 @@ struct QuickAnswerTests {
         var removed = link
         removed.removal = "Gone"
         for vault in [MemoryVault(), MemoryVault(removed)] {
-            #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon) == .notLinked)
+            #expect(await Self.quick(relay, vault).answer("p1", allow: true, digest: "d1", shownInFull: true, deadline: Self.soon, isLasting: false) == .notLinked)
         }
         #expect(relay.calls.isEmpty)
     }

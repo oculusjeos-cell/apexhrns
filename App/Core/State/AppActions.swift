@@ -5,7 +5,9 @@ import Foundation
 @MainActor
 protocol AppActions: AnyObject {
     // Linking
-    /// The text of a scanned code. Progress is in `store.linking`. The same PC links again without asking;
+    /// The text of a scanned code, and the person's yes to it: the PC takes a code only once, and nothing is sent before
+    /// this call. For one from outside the app, show the name and `shortCode` of `LinkCode(_:)` and ask first.
+    /// Progress is in `store.linking`. The same PC links again without asking;
     /// another one sets `store.replacement` and waits.
     func link(with code: String)
     /// Leaves the current PC for the one whose code was scanned.

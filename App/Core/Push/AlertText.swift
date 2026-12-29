@@ -52,13 +52,26 @@ struct AlertText: Equatable, Sendable {
     }
 
     /// Whether everything that was asked can be read in the alert, for requests and questions alike. It goes by
-    /// what is really shown: `shown` is the whole body before it is cut, `parts` what it was put together from.
-    static func isWhole(title: String, shown: String, parts: [String]) -> Bool {
-        guard !shown.isEmpty, shown.unicodeScalars.count <= bodyLimit, shown.isPlainlyReadable(), title.isPlainlyReadable(upTo: 80, lines: 1) else { return false }
+    /// the texts as the PC sent them, before anything is cut or trimmed: one that passes here also shows as it is.
+    /// `title` is nil when the PC sent something that is no text, `parts` is what `shown` was put together from.
+    static func isWhole(title: String?, shown: String, parts: [String]) -> Bool {
+        guard let title, !shown.isEmpty, shown.unicodeScalars.count <= bodyLimit, shown.isPlainlyReadable(), title.isPlainlyReadable(upTo: 80, lines: 1) else { return false }
+        // A long gap can push the rest out of sight.
+        guard gap(in: shown) < 16, gap(in: title) < 8 else { return false }
         // A line break in one of several parts could pass for the next part.
         guard parts.count <= 1 || !parts.contains(where: { $0.unicodeScalars.contains("\n") }) else { return false }
         // iOS treats percent signs in notifications in its own way, so what shows may not be what was asked.
         return !title.unicodeScalars.contains("%") && !shown.unicodeScalars.contains("%")
+    }
+
+    /// The most spaces in a row.
+    private static func gap(in text: String) -> Int {
+        var now = 0, most = 0
+        for scalar in text.unicodeScalars {
+            now = scalar == " " ? now + 1 : 0
+            most = max(most, now)
+        }
+        return most
     }
 
     private static let bodyLimit = 1_000
@@ -66,37 +79,46 @@ struct AlertText: Equatable, Sendable {
     // MARK: A request
 
     private init(approval id: String, _ content: JSONValue, time: (Date) -> String) {
-        let title = Self.text(content["title"]) ?? Self.text(content["toolName"]) ?? "Apex needs you"
+        let title = Self.title(content["title"], content["toolName"], or: "Apex needs you")
         let fields = content["fields"]?.array ?? []
         let named: [(name: String, value: String)] = fields.compactMap { field in
             guard let name = field["name"]?.string, let value = field["value"]?.string else { return nil }
             return (name, value)
         }
         let input = named.count == 1 ? named[0].value : named.map { "\($0.name): \($0.value)" }.joined(separator: "\n")
-        // Something without input is its own effect.
-        let shown = input.isEmpty ? content["effect"]?.string ?? "" : input
+        let warning = content["warning"]?.string
+        // Something without input is its own effect. A warning comes before all of it.
+        let request = input.isEmpty ? content["effect"]?.string ?? "" : input
+        var parts: [String] = named.map { $0.name + $0.value }, shown = request
+        if let warning, !warning.isEmpty {
+            parts = [warning, request]
+            shown = warning + "\n" + request
+        }
         let isLow = content["risk"]?.string == "low"
         let deadline = content["deadline"].plausibleTime
 
         // One missing word and there is no Allow.
         let hasArrived = content["complete"]?.bool == true && content["shownInFull"]?.bool == true && content["fields"]?.array != nil && named.count == fields.count
-        let isWhole = hasArrived && Self.isWhole(title: title, shown: shown, parts: named.map { $0.name + $0.value })
+        let isWhole = hasArrived && Self.isWhole(title: title.sent, shown: shown, parts: parts)
         let digest = content["digest"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let hasApp = (content["app"] ?? .null) != .null
-        let isPlainAsk = isLow && content["desktopOnly"]?.bool == false && !hasApp
+        let isLasting = content["lasting"]?.bool != false
+        let isPlainAsk = isLow && content["desktopOnly"]?.bool == false && !hasApp && !isLasting && warning == ""
         let canAllow = isWhole && isPlainAsk && digest != nil && (deadline != nil || !Self.allowNeedsDeadline)
+        let end: JSONValue? = deadline.map { JSONValue.double(Double($0) / 1_000) }
+        let mark: JSONValue? = digest.map { JSONValue.string($0) }
 
         self.init(
-            title: title,
+            title: title.shown,
             subtitle: [Self.text(content["sessionTitle"], 80)?.markingHidden, isLow ? "low risk" : "high risk", deadline.map { "until " + time(Date(milliseconds: $0)) }]
                 .compactMap { $0 }.joined(separator: " \u{b7} "),
             body: Self.cut(shown, Self.bodyLimit),
             category: canAllow ? .full : .limited,
             info: Self.info([
-                "approvalId": .string(id), "digest": digest.map { JSONValue.string($0) }, "chatId": Self.id(content["sessionId"]),
-                "title": .string(title.markingHidden),
-                "deadline": deadline.map { JSONValue.double(Double($0) / 1_000) }, "shownInFull": .bool(isWhole),
-                "highRisk": .bool(!isLow), "app": .bool(hasApp),
+                "approvalId": .string(id), "digest": mark, "chatId": Self.id(content["sessionId"]),
+                "title": .string(title.shown.markingHidden),
+                "deadline": end, "shownInFull": .bool(isWhole),
+                "highRisk": .bool(!isLow), "app": .bool(hasApp), "lasting": .bool(isLasting), "warned": .bool(warning != ""),
             ])
         )
     }
@@ -104,22 +126,24 @@ struct AlertText: Equatable, Sendable {
     // MARK: The others
 
     private init(question id: String, _ content: JSONValue) {
-        let title = Self.text(content["title"]) ?? "Apex has a question"
+        let title = Self.title(content["title"], or: "Apex has a question")
         let digest = content["digest"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let message = content["message"]?.string ?? ""
         // The words on the buttons are part of the question. Nil when they do not fit in, or when it is of a kind that does not.
         let choices = Self.choices(content)
-        let shown = ([message] + (choices ?? []).map { "\u{2022} \($0)" }).joined(separator: "\n")
-        let isWhole = content["shownInFull"]?.bool == true && digest != nil && !message.isEmpty && choices != nil
-            && ((content["title"] ?? .null) == .null || content["title"]?.string != nil)
-            && Self.isWhole(title: title, shown: shown, parts: [message] + (choices ?? []))
+        let parts: [String] = [message] + (choices ?? [])
+        let shown = parts.enumerated().map { $0.offset == 0 ? $0.element : "\u{2022} " + $0.element }.joined(separator: "\n")
+        let hasArrived = content["shownInFull"]?.bool == true && digest != nil && !message.isEmpty && choices != nil
+        let isWhole = hasArrived && Self.isWhole(title: title.sent, shown: shown, parts: parts)
+        let end: JSONValue? = content["deadline"].plausibleTime.map { JSONValue.double(Double($0) / 1_000) }
+        let mark: JSONValue? = isWhole ? digest.map { JSONValue.string($0) } : nil
         self.init(
-            title: title, subtitle: Self.text(content["sessionTitle"], 80)?.markingHidden ?? "", body: Self.text(message.isEmpty ? nil : .string(shown), Self.bodyLimit) ?? "Open it to answer.",
+            title: title.shown, subtitle: Self.text(content["sessionTitle"], 80)?.markingHidden ?? "", body: Self.text(message.isEmpty ? nil : .string(shown), Self.bodyLimit) ?? "Open it to answer.",
             category: .question,
             info: Self.info([
-                "questionId": .string(id), "chatId": Self.id(content["sessionId"]), "title": .string(title.markingHidden),
-                "digest": isWhole ? digest.map { JSONValue.string($0) } : nil, "shownInFull": .bool(isWhole),
-                "deadline": content["deadline"].plausibleTime.map { JSONValue.double(Double($0) / 1_000) },
+                "questionId": .string(id), "chatId": Self.id(content["sessionId"]), "title": .string(title.shown.markingHidden),
+                "digest": mark, "shownInFull": .bool(isWhole),
+                "deadline": end,
             ])
         )
     }
@@ -155,6 +179,16 @@ struct AlertText: Equatable, Sendable {
         case "stopped": "The chat was stopped."
         default: "This was settled."
         }
+    }
+
+    /// The first of these that says something: how it shows, and how it was sent. `sent` is nil when one of them was no text.
+    private static func title(_ values: JSONValue?..., or general: String) -> (shown: String, sent: String?) {
+        for value in values where value != nil && value != .null && value != "" {
+            let sent = value?.string
+            // Something that is only blank says nothing, and no blank title is whole.
+            return (text(value) ?? general, text(value) == nil ? nil : sent)
+        }
+        return (general, general)
     }
 
     private static func text(_ value: JSONValue?, _ limit: Int = 200) -> String? {

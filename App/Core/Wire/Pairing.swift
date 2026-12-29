@@ -51,8 +51,15 @@ enum Pairing {
         (Data("apex/desktop-identity/v1\0".utf8) + signingKey + exchangeKey).sha256.base64URL
     }
 
-    /// The short code the PC shows beside its QR, to compare by eye. Nil until the desktop has settled how it is made.
-    static func shortCode(of fingerprint: String) -> String? { nil }
+    /// The short code the PC shows beside its QR, to compare by eye: the first 40 bits of its fingerprint in an
+    /// alphabet without I, L, O and U. Nil when it is no fingerprint.
+    static func shortCode(of fingerprint: String) -> String? {
+        guard let bytes = Data(base64URL: fingerprint), bytes.count == 32 else { return nil }
+        let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        let bits = bytes.prefix(5).reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+        let letters = stride(from: 35, through: 0, by: -5).map { shift in alphabet[Int((bits >> shift) & 31)] }
+        return String(letters[..<4]) + " " + String(letters[4...])
+    }
 
     static func deviceTicketBytes(bridgeID: String, keyID: String, clientID: String, challenge: String) -> Data {
         JSONValue.array(["apex/device-ticket/v1", .string(bridgeID), .string(keyID), .string(clientID), "client", .string(challenge)]).data

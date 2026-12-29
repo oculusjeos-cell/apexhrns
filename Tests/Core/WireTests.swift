@@ -352,6 +352,20 @@ struct ProvisionalVectorTests {
         #expect(try code.relayPart.sha256.base64URL == vector.string("relayPartHash"))
         #expect(try code.desktopPart == vector.bytes("desktopPart"))
         #expect(try code.proof(over: try requestBytes()) == vector.bytes("linkProof"))
+        #expect(try code.shortCode == vector.string("checkCode"))
+        #expect(LinkState(phase: .connecting, fingerprint: code.fingerprint).shortCode == code.shortCode)
+        #expect(LinkState.notLinked.shortCode == nil)
+    }
+
+    @Test func aShortCodeNeedsAWholeFingerprint() throws {
+        #expect(Pairing.shortCode(of: Data(repeating: 0, count: 32).base64URL) == "0000 0000")
+        #expect(Pairing.shortCode(of: Data(repeating: 0xff, count: 32).base64URL) == "ZZZZ ZZZZ")
+        for count in [0, 5, 31, 33] { #expect(Pairing.shortCode(of: Data(repeating: 1, count: count).base64URL) == nil) }
+        let good = try LinkCode(vectors.vector("9_link").string("text"))
+        let link = try vectors.vector("9_link").string("text")
+        for broken in ["", String(good.fingerprint.dropLast(2)), good.fingerprint + "AA", "not a fingerprint"] {
+            #expect(throws: LinkCode.Problem.notAnApexCode, "\(broken)") { try LinkCode(link.replacingOccurrences(of: good.fingerprint, with: broken)) }
+        }
     }
 
     @Test func codesThatAreNotOurs() throws {

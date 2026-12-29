@@ -516,7 +516,9 @@ private extension ApprovalBoard.Item {
             id: try f.needID("id"), chatID: f.id("sessionId"), tool: try f.needString("toolName"), title: try f.needString("title"),
             effect: try f.needString("effect"), risk: f.string("risk") == "low" ? .low : .high, fields: fields, isComplete: isComplete,
             desktopOnly: try f.needBool("desktopOnly"), shownInFull: isComplete, digest: try f.needString("digest"),
-            scopes: Approval.Scope.offered(f.strings(ScopeNames.offered) ?? []), app: app, receivedAt: Date(timeIntervalSince1970: 0)
+            scopes: Approval.Scope.offered(f.strings(ScopeNames.offered) ?? []), app: app, isLasting: f.bool("lasting") ?? true,
+            warning: f.id("warning"), isWarningUnknown: f.values["warning"]?.string == nil,
+            receivedAt: Date(timeIntervalSince1970: 0)
         )
         timeLeft = left.map { max(0, $0) }
     }

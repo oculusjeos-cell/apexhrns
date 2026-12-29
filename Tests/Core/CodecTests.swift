@@ -76,8 +76,9 @@ struct CodecTests {
     @Test(arguments: known)
     func survivesEveryBrokenField(_ text: String) throws {
         let message = try #require(try JSONValue(parsing: text).object)
+        let junks: [JSONValue] = [.null, [], [:], "", -1, 1.5, true, ["x": ["y"]], [.null, 3]]
         for key in message.keys {
-            for junk in [JSONValue.null, [], [:], "", -1, 1.5, true, ["x": ["y"]], [.null, 3]] {
+            for junk in junks {
                 var broken = message
                 broken[key] = junk
                 let decoded = Decoded(.object(broken))
@@ -195,6 +196,41 @@ struct CodecTests {
         let unlimited = try #require(try board(Self.approval.replacingOccurrences(of: "60000", with: "null")).0?.items.first)
         #expect(unlimited.timeLeft == nil)
         #expect(try board(Self.approval.replacingOccurrences(of: "60000", with: "0")).0?.items.first?.timeLeft == 0)
+    }
+
+    @Test func aYesLastsUnlessThePCSaysNo() throws {
+        for (value, lasts) in [("false", false), ("true", true), ("null", true), ("0", true), (#""false""#, true)] {
+            let item = String(Self.approval.dropLast()) + #","lasting":\#(value)}"#
+            guard case .approvals(let board)? = try decode(#"{"t":"approvals.state","items":[\#(item)],"more":0,"closed":[]}"#).message else {
+                Issue.record("not a board")
+                continue
+            }
+            #expect(board.items.first?.approval.isLasting == lasts, "\(value)")
+        }
+    }
+
+    @Test func aWarningIsReadFromItsOwnPlaceOnly() throws {
+        for (more, warning, counts) in [
+            (#","warning":"Outside the folder""#, "Outside the folder", true), (#","warning":"""#, nil, false), ("", nil, true),
+            (#","warning":null"#, nil, true), (#","warning":0"#, nil, true),
+        ] as [(String, String?, Bool)] {
+            let item = String(Self.approval.dropLast()) + more + "}"
+            guard case .approvals(let board)? = try decode(#"{"t":"approvals.state","items":[\#(item)],"more":0,"closed":[]}"#).message else {
+                Issue.record("not a board")
+                continue
+            }
+            let approval = try #require(board.items.first?.approval)
+            #expect(approval.warning == warning)
+            #expect(approval.hasWarning == counts, "\(more)")
+        }
+        // A field may have the same name. It is part of the input, not a warning.
+        let named = #"{"id":"p1","toolName":"T","title":"T","effect":"E","risk":"low","fields":[{"name":"warning","value":"x"}],"complete":true,"desktopOnly":false,"warning":"","digest":"d","ttlMs":null}"#
+        guard case .approvals(let board)? = try decode(#"{"t":"approvals.state","items":[\#(named)],"more":0,"closed":[]}"#).message else {
+            Issue.record("not a board")
+            return
+        }
+        #expect(board.items.first?.approval.hasWarning == false)
+        #expect(board.items.first?.approval.fields.map(\.name) == ["warning"])
     }
 
     @Test(arguments: ["id", "toolName", "title", "effect", "fields", "complete", "desktopOnly", "digest", "ttlMs"])
