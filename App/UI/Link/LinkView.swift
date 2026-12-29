@@ -15,7 +15,7 @@ struct LinkView: View {
 
     var body: some View {
         ZStack {
-            Ink.bg.ignoresSafeArea()
+            (isCameraOff ? Ink.bg : .black).ignoresSafeArea()
             if !isCameraOff {
                 if camera == .authorized, stage == nil {
                     CodeScanner { code in
@@ -28,6 +28,7 @@ struct LinkView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { panel }
         .ignoresSafeArea(edges: .bottom)
+        .preferredColorScheme(isCameraOff ? nil : .dark)
         .task {
             guard stage == nil, camera == .notDetermined else { return }
             _ = await AVCaptureDevice.requestAccess(for: .video)
@@ -45,7 +46,7 @@ struct LinkView: View {
             try? await Task.sleep(for: .milliseconds(600))
             withMotion(Motion.fade) { flashes = false }
         }
-        .accessibilityIdentifier("link")
+        .group("link")
     }
 
     private var isLinked: Bool { !store.needsLink || stage?.route == "linked" }
@@ -123,7 +124,7 @@ struct LinkView: View {
                 ConfirmRow(title: "Erase chats from this iPhone", question: "Erase for good?", verb: "Erase", isEnabled: !isBusy) {
                     remote.actions.unlink()
                 }
-                .accessibilityIdentifier("erase")
+                .group("erase")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -84,7 +84,13 @@ extension Chat {
     }
 
     /// The same for a PC that is away: what it was doing when last heard.
-    var lastPhaseText: String { "Was \(phaseText.first.map { String($0).lowercased() } ?? "")\(phaseText.dropFirst())" }
+    var lastPhaseText: String {
+        switch activity {
+        case .helpers: "Helpers were working"
+        case nil: isStreaming ? "Was working" : "Helpers were working"
+        default: "Was \(phaseText.prefix(1).lowercased())\(phaseText.dropFirst())"
+        }
+    }
 }
 
 extension ToolStep {

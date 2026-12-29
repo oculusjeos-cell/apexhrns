@@ -22,7 +22,7 @@ struct ChatView: View {
         let landing = Self.firstUnread(in: id, store: store)
         self.landing = landing
         _model = State(initialValue: ChatModel(id: id))
-        _position = State(initialValue: landing.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(edge: .bottom))
+        _position = State(initialValue: landing.map { ScrollPosition(id: $0, anchor: .top) } ?? ScrollPosition(idType: Entry.ID.self))
     }
 
     var body: some View {
@@ -42,7 +42,7 @@ struct ChatView: View {
             }
             .softEdges()
             .background(Ink.bg)
-            .safeAreaInset(edge: .bottom, spacing: 0) { dock(chat) }
+            .bottomBar { dock(chat) }
             .navigationTitle(chat?.title ?? "")
             .navigationSubtitle([chat?.folderName, store.modelName(chat?.model)].compactMap { $0 }.joined(separator: " · "))
             .navigationBarTitleDisplayMode(.inline)
@@ -61,7 +61,7 @@ struct ChatView: View {
             }
             .onDisappear { remote.actions.closeChat(id) }
             .onChange(of: chat == nil) { _, isGone in if isGone { router.path = [] } }
-            .accessibilityIdentifier("chat")
+            .group("chat")
     }
 
     private func dock(_ chat: Chat?) -> some View {
@@ -150,6 +150,7 @@ struct RunBar: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(Remote.self) private var remote
+    @Environment(\.dynamicTypeSize) private var typeSize
     let chat: Chat
 
     var body: some View {
@@ -165,7 +166,7 @@ struct RunBar: View {
                         .foregroundStyle(Ink.label)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if !isArmed, let start = chat.turnStartedAt, chat.isStreaming {
+                    if !isArmed, !typeSize.isAccessibilitySize, let start = chat.turnStartedAt, chat.isStreaming {
                         Elapsed(start: start).font(.subheadline).foregroundStyle(Ink.label2)
                     }
                 }

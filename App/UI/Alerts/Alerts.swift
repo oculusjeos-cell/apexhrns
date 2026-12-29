@@ -89,8 +89,9 @@ final class Alerts: NSObject {
         let ask = AlertAsk(request.content.userInfo)
         switch AlertCategory.Action(rawValue: response.actionIdentifier) {
         case .allow:
-            guard AlertCategory(rawValue: request.content.categoryIdentifier) == .full, ask.shownInFull, ask.digest != nil, ask.deadline != nil else { return open(ask) }
-            await answer(ask, allow: true, replacing: request)
+            // Nothing proves yet who wrote this alert, so an Allow from it only leads to the request itself.
+            open(ask)
+            await show(.after(.refused(code: "unverified", text: nil), allow: true, ask: ask, isLast: true), for: ask, replacing: request)
         case .deny: await answer(ask, allow: false, replacing: request)
         case .open: open(ask)
         case nil: if response.actionIdentifier == UNNotificationDefaultActionIdentifier { open(ask) }
@@ -170,7 +171,7 @@ extension Alerts: UNUserNotificationCenterDelegate {
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        if Fixture.requested == nil { Alerts.shared.begin() }
+        if Fixture.requested == nil, !AppSession.isTestHost { Alerts.shared.begin() }
         return true
     }
 

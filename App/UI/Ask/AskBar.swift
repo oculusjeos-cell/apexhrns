@@ -33,6 +33,8 @@ struct AskBar: View {
                 }
             }
             .opensSheet("ask", in: space)
+            // The sheet of an ask that did not grow out of this card would show it again through its glass.
+            .opacity(router.sheetShown && router.source == nil && router.route?.isAsk == true ? 0 : 1)
         }
         .animated(Motion.settle, value: ask?.id)
         .animated(Motion.snap, value: ask.map(isPill))
@@ -47,8 +49,7 @@ struct AskBar: View {
             try? await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow - 15)))
             if !Task.isCancelled { router.lowered.remove(ask.id) }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("askBar")
+        .group("askBar")
         .accessibilitySortPriority(1)
     }
 

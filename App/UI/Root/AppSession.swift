@@ -19,10 +19,14 @@ final class AppSession {
         Alerts.shared.router = router
     }
 
+    static var isTestHost: Bool { NSClassFromString("XCTestCase") != nil }
+
     static func launch() -> AppSession {
         if let fixture = Fixture.requested {
             return AppSession(store: fixture.store(), actions: RecordingActions(), stage: Stage())
         }
+        // The unit tests run inside the app: no prompts, no camera.
+        if isTestHost { return AppSession(store: AppStore(), actions: RecordingActions(), stage: Stage()) }
         return AppSession(store: AppStore(), actions: RecordingActions())
     }
 }
@@ -37,6 +41,13 @@ struct Stage {
     var openSteps = Set((UserDefaults.standard.string(forKey: "steps") ?? "").split(separator: ",").map(String.init))
     /// `-lower`: the ask starts as a pill.
     var isLowered = UserDefaults.standard.bool(forKey: "lower")
+
+    /// `-look`: `light` or `dark`.
+    var look: ColorScheme? = switch UserDefaults.standard.string(forKey: "look") {
+    case "light": .light
+    case "dark": .dark
+    default: nil
+    }
 
     @MainActor
     func set(_ router: Router, _ store: AppStore) {

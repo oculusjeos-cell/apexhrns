@@ -32,7 +32,7 @@ struct AskCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(ask.spoken(in: store))
         .accessibilityAction(named: "Open") { router.show(ask.route, from: "ask") }
-        .accessibilityIdentifier("askCard")
+        .group("askCard")
     }
 
     private var isSending: Bool {
@@ -50,22 +50,28 @@ struct AskHeader: View {
     let ask: Ask
     let urgency: Urgency
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 10) {
+        let isLarge = typeSize.isAccessibilitySize
+        let layout = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 10))
+        HStack(alignment: isLarge ? .firstTextBaseline : .center, spacing: 10) {
             if ask.isSettled {
                 Glyph(.check).foregroundStyle(Ink.label)
             } else {
                 AskRing(deadline: ask.deadline, lifetime: ask.lifetime)
             }
-            Text(ask.title)
-                .font(.headline)
-                .foregroundStyle(Ink.label)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
-            if let deadline = ask.deadline, ask.isOpen, urgency != .over {
-                Countdown(deadline: deadline)
+            layout {
+                Text(ask.title)
                     .font(.headline)
-                    .foregroundStyle(urgency.color)
+                    .foregroundStyle(Ink.label)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                if let deadline = ask.deadline, ask.isOpen, urgency != .over {
+                    Countdown(deadline: deadline)
+                        .font(.headline)
+                        .foregroundStyle(urgency.color)
+                }
             }
         }
     }
@@ -149,19 +155,21 @@ private struct ApprovalCardBody: View {
     let isOver: Bool
     let outcome: AskOutcome?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// The digest whose whole input is on screen. Allow needs it to be this one.
     @State private var shown: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                if let text = approval.singleInput ?? approval.fields.first?.value {
+                // At the largest sizes the input is read in the sheet: the answers must stay on the screen.
+                if typeSize < .accessibility3, let text = approval.singleInput ?? approval.fields.first?.value {
                     Measured(isTooLong: text.count > 1_200, fits: fits(approval.digest)) { isWhole in
                         CodeBlock(text: String(text.prefix(1_200)), lineLimit: isWhole ? nil : 4)
                     }
                     .id(approval.digest)
                 }
-                if !approval.effect.isEmpty {
+                if typeSize < .accessibility3, !approval.effect.isEmpty {
                     Text(verbatim: approval.effect.revealed)
                         .font(.footnote)
                         .foregroundStyle(Ink.label2)
@@ -186,7 +194,7 @@ private struct ApprovalCardBody: View {
                 AnswerPair {
                     deny(isProminent: approval.risk == .high)
                 } right: {
-                    if approval.canAllowOnCard, shown == approval.digest {
+                    if approval.canAllowOnCard, typeSize < .accessibility3, shown == approval.digest {
                         Steady(approval.digest) { isSteady in
                             AllowButton(approval: approval, title: "Allow once", isProminent: true) { remote.answer(approval, .allow(.once)) }
                                 .disabled(!isSteady)

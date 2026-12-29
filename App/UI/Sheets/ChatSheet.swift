@@ -14,7 +14,7 @@ struct ChatSheet: View {
             case .helpers: HelpersPage(chat: chat, picker: picker).transition(.opacity)
             case .settings:
                 SettingsPage(id: chat)
-                    .safeAreaInset(edge: .bottom, spacing: 0) { picker }
+                    .bottomBar { picker }
                     .transition(.opacity)
             }
         }

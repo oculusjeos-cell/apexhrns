@@ -66,7 +66,7 @@ private struct SettingsForm: View {
         .contentMargins(.top, 28, for: .scrollContent)
         .groupedPage()
         .onAppear { remote.actions.loadPermission(chat.id) }
-        .accessibilityIdentifier("settings")
+        .group("settings")
     }
 
     @ViewBuilder
@@ -292,7 +292,7 @@ struct AccessPage: View {
         .navigationTitle("All chats")
         .toolbarVisibility(.visible, for: .navigationBar)
         .onAppear { remote.actions.loadAccess(chat) }
-        .accessibilityIdentifier("access")
+        .group("access")
     }
 
     private func row(_ item: AccessItem, in group: AccessList.Group) -> some View {

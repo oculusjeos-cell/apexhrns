@@ -40,7 +40,7 @@ struct ToolDetailView: View {
         .task {
             if let known = store.transcript(chat).step(step), known.detail == nil { remote.actions.loadDetail(of: step, in: chat) }
         }
-        .accessibilityIdentifier("toolDetail")
+        .group("toolDetail")
     }
 
     private static func title(_ step: ToolStep) -> String {

@@ -46,7 +46,7 @@ struct PCPage: View {
             remote.actions.refreshAccounts()
             remote.actions.checkUpdate()
         }
-        .accessibilityIdentifier("pcPage")
+        .group("pcPage")
     }
 
     private var state: some View {

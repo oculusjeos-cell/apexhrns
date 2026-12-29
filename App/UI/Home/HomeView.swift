@@ -4,6 +4,7 @@ struct HomeView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(Remote.self) private var remote
+    @Environment(\.dynamicTypeSize) private var typeSize
     let space: Namespace.ID
 
     @State private var search = ""
@@ -46,13 +47,14 @@ struct HomeView: View {
         .navigationSubtitle(store.headline.summary)
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $search, isPresented: $isSearching)
-        .safeAreaInset(edge: .bottom, spacing: 8) {
+        .bottomBar(spacing: 8) {
             AskBar(prefersPill: isSearching, space: space)
                 .padding(.horizontal, 16)
+                .padding(.bottom, typeSize.isAccessibilitySize ? 20 : 0)
         }
         .toolbar { bars }
         .animated(Motion.snap, value: confirmsDelete)
-        .accessibilityIdentifier("home")
+        .group("home")
     }
 
     @ToolbarContentBuilder
@@ -62,6 +64,9 @@ struct HomeView: View {
                 .accessibilityIdentifier("pc")
         }
         .matchedTransitionSource(id: "pc", in: space)
+        ToolbarItem(placement: .largeSubtitle) {
+            Text(store.headline.summary).font(.subheadline).foregroundStyle(Ink.label2)
+        }
         DefaultToolbarItem(kind: .search, placement: .bottomBar)
         ToolbarSpacer(.fixed, placement: .bottomBar)
         ToolbarItem(placement: .bottomBar) {

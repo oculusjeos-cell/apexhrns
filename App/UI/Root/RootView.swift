@@ -29,6 +29,7 @@ struct RootView: View {
         .environment(session.remote)
         .environment(session.router)
         .environment(\.stage, session.stage)
+        .modifier(Look(scheme: session.stage?.look))
         .onOpenURL(perform: receive)
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -58,6 +59,14 @@ struct RootView: View {
         case .confirm(let code): session.router.incoming = code
         case .replace, .ignore: break
         }
+    }
+}
+
+private struct Look: ViewModifier {
+    let scheme: ColorScheme?
+
+    func body(content: Content) -> some View {
+        if let scheme { content.preferredColorScheme(scheme) } else { content }
     }
 }
 

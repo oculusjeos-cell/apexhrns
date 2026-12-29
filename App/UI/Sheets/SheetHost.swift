@@ -19,7 +19,7 @@ struct SheetHost: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .bottomBar {
             if let route = router.route, !route.isAsk, hasAsk {
                 AskBar(prefersPill: true, space: space)
                     .padding(.horizontal, 16)
@@ -30,8 +30,7 @@ struct SheetHost: View {
         }
         .animated(Motion.settle, value: hasAsk)
         .foregroundStyle(Ink.label)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("sheet")
+        .group("sheet")
     }
 
     private var hasAsk: Bool {
@@ -56,7 +55,7 @@ struct FittedPage<Content: View, Foot: View>: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .softEdges()
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .bottomBar {
             foot.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
         }
         .onChange(of: contentHeight + footHeight + router.pinned, initial: true) { _, height in

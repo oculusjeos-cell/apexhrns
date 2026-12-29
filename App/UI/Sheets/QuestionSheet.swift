@@ -96,7 +96,7 @@ struct QuestionSheet: View {
         .onAppear {
             if case .text = store.question(id)?.shape, stage == nil { focus = "text" }
         }
-        .accessibilityIdentifier("questionSheet")
+        .group("questionSheet")
     }
 
     private func draft(_ question: Question) -> Binding<AnswerDraft> {
@@ -186,7 +186,7 @@ struct QuestionSheet: View {
         }
         .accessibilityElement(children: draft.wrappedValue.takesOther ? .contain : .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("other")
+        .group("other")
     }
 
     @ViewBuilder

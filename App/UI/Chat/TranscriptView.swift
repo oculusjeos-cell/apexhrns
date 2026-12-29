@@ -14,12 +14,13 @@ struct TranscriptView: View {
                 ForEach(transcript.entries) { entry in
                     EntryView(entry: entry, showsActions: entry.id == (model.picked ?? latest), isRunning: isRunning)
                         .equatable()
+                        .padding(.horizontal, 16)
                 }
                 if transcript.entries.isEmpty { empty }
-                ChatNotices(chat: transcript.id)
+                ChatNotices(chat: transcript.id).padding(.horizontal, 16)
             }
+            // The margin is inside the entries: scrolling to one aligns its edge with the edge of the screen.
             .scrollTargetLayout()
-            .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 12)
         }

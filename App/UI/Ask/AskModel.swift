@@ -108,7 +108,6 @@ extension Approval.Decision {
 
 extension Question {
     var isUnsent: Bool { if case .notSent = phase { true } else { false } }
-    var isConfirm: Bool { if case .confirm = shape { true } else { false } }
 
     var heading: String {
         if let title, !title.isEmpty { return title }

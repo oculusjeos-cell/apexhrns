@@ -40,7 +40,7 @@ struct ApprovalSheet: View {
             router.finished.insert(ask.id)
             router.leave()
         }
-        .accessibilityIdentifier("approvalSheet")
+        .group("approvalSheet")
     }
 
     private func page(_ approval: Approval, urgency: Urgency) -> some View {

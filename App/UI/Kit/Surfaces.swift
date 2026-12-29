@@ -17,6 +17,16 @@ extension View {
         scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
     }
 
+    /// A bar at the bottom. What scrolls below it fades.
+    func bottomBar(spacing: CGFloat = 0, @ViewBuilder content: () -> some View) -> some View {
+        safeAreaBar(edge: .bottom, spacing: spacing, content: content)
+    }
+
+    /// Names a part of a screen. Without the container its name would replace the names of everything inside.
+    func group(_ name: String) -> some View {
+        accessibilityElement(children: .contain).accessibilityIdentifier(name)
+    }
+
     /// Lets a sheet grow out of this control.
     func opensSheet(_ id: String, in space: Namespace.ID) -> some View {
         matchedTransitionSource(id: id, in: space)

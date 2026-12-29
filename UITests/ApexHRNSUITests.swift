@@ -8,7 +8,6 @@ final class ApexHRNSUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = true
-        XCUIDevice.shared.appearance = .dark
     }
 
     // MARK: Home
@@ -74,7 +73,9 @@ final class ApexHRNSUITests: XCTestCase {
         show("04-approval-high-risk-dark", "approvalHigh", "-route", "approval")
         let allow = app.buttons["allow"]
         XCTAssertTrue(allow.waitForExistence(timeout: 5))
-        XCTAssertTrue(allow.isEnabled, "a short input is read at once")
+        XCTAssertFalse(allow.isEnabled, "a long input is read to its end first")
+        for _ in 0..<8 where !allow.isEnabled { app.swipeUp() }
+        XCTAssertTrue(allow.isEnabled, "read to the end")
         XCTAssertTrue(app.buttons["deny"].isEnabled)
         show("04b-approval-scopes-dark", "approvalScopes", "-route", "approval") { self.app.buttons["allow"].tap() }
         XCTAssertTrue(app.buttons["Always allow"].exists)
@@ -106,6 +107,7 @@ final class ApexHRNSUITests: XCTestCase {
 
     func testChat() {
         show("02-chat-dark", "chatStreaming")
+        assertAtEnd()
         show("02-chat-light", "chatStreaming", light: true)
         show("02b-chat-diff-dark", "chatStreaming", "-steps", "s-4")
         show("02c-chat-step-loading-dark", "chatStreaming", "-steps", "s-6")
@@ -134,6 +136,9 @@ final class ApexHRNSUITests: XCTestCase {
             self.app.swipeDown()
         }
         XCTAssertTrue(app.buttons["latest"].waitForExistence(timeout: 3), "scrolled up while a reply runs")
+        app.buttons["latest"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        assertAtEnd()
     }
 
     func testComposer() {
@@ -204,16 +209,22 @@ final class ApexHRNSUITests: XCTestCase {
 
     // MARK: Helpers
 
+    /// The end of the reply stands right above the dock, inside the margins.
+    private func assertAtEnd() {
+        let step = app.buttons["step-s-6"].frame, dock = app.buttons["phase"].frame
+        XCTAssertEqual(step.minX, 16, accuracy: 1, "side margin")
+        XCTAssertTrue((40...120).contains(dock.minY - step.maxY), "from the last step to the dock: \(dock.minY - step.maxY)")
+    }
+
     /// Launches one state, does what is asked there, and keeps the picture.
     private func show(
         _ name: String, _ fixture: String, _ arguments: String..., light: Bool = false, largest: Bool = false,
         settle: TimeInterval = 0.8, then act: () -> Void = {}
     ) {
         XCTContext.runActivity(named: name) { _ in
-            XCUIDevice.shared.appearance = light ? .light : .dark
             app?.terminate()
             app = XCUIApplication()
-            app.launchArguments = ["-fixture", fixture, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + arguments
+            app.launchArguments = ["-fixture", fixture, "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-look", light ? "light" : "dark"] + arguments
             if largest { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
             app.launch()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), name)

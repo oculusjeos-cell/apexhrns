@@ -67,7 +67,7 @@ struct NewChatView: View {
             .background(Ink.bg)
             .softEdges()
             .animated(Motion.snap, value: form.wrappedValue.draft.isEmpty)
-            .safeAreaInset(edge: .bottom, spacing: 8) { controls(form, state) }
+            .bottomBar(spacing: 8) { controls(form, state) }
             .modifier(AttachPickers(draft: form.draft, attaching: $attaching))
             .navigationTitle("New chat")
             .toolbarTitleDisplayMode(.inline)
@@ -91,7 +91,8 @@ struct NewChatView: View {
         .onChange(of: opening.map { store.state(of: .openShortcut($0)) }) { _, state in
             if state == .confirmed, let kind = opening, let chat = store.createdChats[kind] { router.open(chat) }
         }
-        .accessibilityIdentifier("newChatSheet")
+        .onAppear { isTyping = true }
+        .group("newChatSheet")
     }
 
     private var shortcuts: some View {
