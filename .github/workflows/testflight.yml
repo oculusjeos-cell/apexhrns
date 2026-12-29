@@ -43,7 +43,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APP_SCHEME: ApexHRNS
           APP_BUNDLE_ID: com.apexhrns.app
-          APP_ENTITLEMENTS: ''
+          APP_ENTITLEMENTS: App/ApexHRNS.entitlements
           BUILD_PREFIX: '1'
           DRY_RUN: ${{ inputs.dry_run }}
         # Xcode can name the certificate holder in signing errors, and this log is public: hide those names.
