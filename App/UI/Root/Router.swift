@@ -14,6 +14,8 @@ enum SheetRoute: Equatable, Identifiable {
     case toolDetail(Chat.ID, ToolStep.ID)
     case newChat
     case pc
+    /// A code from another PC than the linked one.
+    case replace
 
     /// One chat's pages are one sheet: they switch inside it.
     var id: String {
@@ -24,13 +26,14 @@ enum SheetRoute: Equatable, Identifiable {
         case .toolDetail(let chat, let step): "tool/\(chat)/\(step)"
         case .newChat: "new"
         case .pc: "pc"
+        case .replace: "replace"
         }
     }
 
     /// As tall as its content, so the screen behind stays visible.
     var isPartial: Bool {
         switch self {
-        case .approval, .question, .chat(_, page: .plan), .chat(_, page: .helpers): true
+        case .approval, .question, .chat(_, page: .plan), .chat(_, page: .helpers), .replace: true
         case .chat(_, page: .settings), .toolDetail, .newChat, .pc: false
         }
     }
@@ -74,7 +77,7 @@ final class Router {
     /// The ask an alert was about. It opens as soon as the PC sent it.
     var wanted: SheetRoute?
     /// A code that came in as a link and waits for a yes.
-    var incoming: String?
+    var incoming: LinkQuestion?
     /// Half filled answers, kept while their question is put aside.
     var answers: [Question.ID: AnswerDraft] = [:]
     /// Half written words of the small fields, by field.
@@ -113,6 +116,7 @@ final class Router {
     }
 
     func didDismiss() {
+        if route == .replace { incoming = nil }
         route = nil
         returnTo = nil
         source = nil

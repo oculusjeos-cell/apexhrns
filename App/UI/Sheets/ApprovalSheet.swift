@@ -50,6 +50,7 @@ struct ApprovalSheet: View {
                 AskHeader(ask: .approval(approval), urgency: urgency)
                 AskSubline(ask: .approval(approval), folder: store.chat(approval.chatID)?.folderName).padding(.leading, 32)
             }
+            if let warning = approval.warning, !warning.isEmpty { WarningLine(text: warning) }
             ForEach(Array(approval.fields.enumerated()), id: \.offset) { _, field in
                 VStack(alignment: .leading, spacing: 6) {
                     if approval.fields.count > 1 {
@@ -73,13 +74,17 @@ struct ApprovalSheet: View {
                     Hairline(leading: 16)
                     Fact(name: "Affects", value: approval.effect)
                 }
+                if approval.isLasting {
+                    Hairline(leading: 16)
+                    Fact(name: "Lasts", value: "For the rest of this chat")
+                }
                 if let app = approval.app {
                     Hairline(leading: 16)
                     Fact(name: "App", value: app.id)
                     if !app.warning.isEmpty {
                         HStack(alignment: .top, spacing: 6) {
                             Glyph(.warn, size: 16)
-                            Text(verbatim: app.warning.revealed)
+                            Text(verbatim: app.warning.markingHidden)
                         }
                         .font(.subheadline)
                         .foregroundStyle(app.isSensitive ? Ink.red : Ink.label2)
@@ -131,14 +136,14 @@ struct ApprovalSheet: View {
 
     @ViewBuilder
     private func allow(_ approval: Approval) -> some View {
-        let isProminent = approval.risk == .low
+        let isProminent = approval.risk == .low && !approval.isLasting && !approval.hasWarning
         let retried = approval.retry.flatMap { $0.isDeny ? nil : $0 }
         Steady(approval.digest) { isSteady in
             Group {
                 if approval.allowScopes.count > 1, retried == nil, approval.sending?.isDeny != false {
                     Menu {
                         ForEach(approval.allowScopes, id: \.self) { scope in
-                            Button(scope == .always ? "Always allow" : "Allow once") { remote.answer(approval, .allow(scope)) }
+                            Button(approval.allowTitle(scope)) { remote.answer(approval, .allow(scope)) }
                         }
                     } label: {
                         MenuLabel(title: "Allow")
@@ -148,7 +153,7 @@ struct ApprovalSheet: View {
                     .accessibilityIdentifier("allow")
                 } else {
                     let scope = approval.allowScopes.first ?? .once
-                    AllowButton(approval: approval, title: scope == .always ? "Always allow" : "Allow once", isProminent: isProminent) {
+                    AllowButton(approval: approval, title: approval.allowTitle(scope), isProminent: isProminent && scope != .always) {
                         remote.answer(approval, retried ?? .allow(scope))
                     }
                 }
@@ -182,7 +187,7 @@ private struct Fact: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 16))
         layout {
             Text(name).foregroundStyle(Ink.label2)
-            Text(verbatim: value.revealed)
+            Text(verbatim: value.markingHidden)
                 .font(isPath ? .machine : .subheadline)
                 .foregroundStyle(Ink.label)
                 .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)

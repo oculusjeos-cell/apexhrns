@@ -117,6 +117,7 @@ private struct SettingsForm: View {
                     .pickerStyle(.inline)
                     .labelsHidden()
                 }
+                .opacity(permission.isCurrent ? 1 : 0.5)
             }
         }
     }

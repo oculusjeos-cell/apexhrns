@@ -92,7 +92,9 @@ private struct StepRow: View {
             }
         } else {
             switch step.status {
-            case .running: WorkingMark(size: 18).accessibilityHidden(false).accessibilityLabel("Running")
+            case .running:
+                if let start = step.startedAt { Elapsed(start: start).font(.footnote.weight(.semibold)).foregroundStyle(Ink.green) }
+                WorkingMark(size: 18).accessibilityHidden(false).accessibilityLabel("Running")
             case .done: Glyph(.check, size: 18).foregroundStyle(Ink.label3).accessibilityHidden(false).accessibilityLabel("Done")
             case .failed: Glyph(.warn, size: 18).foregroundStyle(Ink.red).accessibilityHidden(false).accessibilityLabel("Failed")
             }

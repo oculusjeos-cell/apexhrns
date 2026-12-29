@@ -9,6 +9,14 @@ struct PCPage: View {
             Form {
                 Section {
                     state
+                    if let code = store.link.shortCode {
+                        HStack {
+                            Text("Code")
+                            Spacer()
+                            Text(verbatim: code).font(.body.monospaced()).foregroundStyle(Ink.label2).speechSpellsOutCharacters()
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
                     version
                 }
                 .listRowBackground(Ink.elev)
@@ -22,6 +30,7 @@ struct PCPage: View {
                         HStack {
                             Text("Notifications")
                             Spacer()
+                            if let reach = store.reach.alerts?.words { Text(reach).foregroundStyle(Ink.label2) }
                             Chevron(.forward)
                         }
                         .contentShape(.rect)
@@ -172,7 +181,7 @@ private struct AccountBlock: View {
     }
 
     private func name(_ account: ProviderStatus.Account) -> String {
-        [account.email ?? provider.label, account.plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        [account.label ?? account.email ?? provider.label, account.plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -203,13 +212,14 @@ private struct UsageLine: View {
 
 private struct DefaultsPage: View {
     @Environment(AppStore.self) private var store
+    @Environment(Remote.self) private var remote
     @State private var page: PickPage?
 
     var body: some View {
-        let defaults = Binding { store.newChatDefaults } set: { store.newChatDefaults = $0 }
+        let defaults = Binding { store.newChatDefaults } set: { remote.actions.setNewChatDefaults($0) }
         ScrollView {
             NewChatRows(
-                folderPath: defaults.folderPath, model: Binding { current.model } set: { pick($0) }, effort: Binding { current.effort } set: { store.newChatDefaults.effort = $0 },
+                folderPath: defaults.folderPath, model: Binding { current.model } set: { pick($0) }, effort: Binding { current.effort } set: { new in change { $0.effort = new } },
                 showFolders: { page = .folder("") }, showModels: { page = .models }
             )
             .card()
@@ -221,12 +231,12 @@ private struct DefaultsPage: View {
         .toolbarVisibility(.visible, for: .navigationBar)
         .navigationDestination(item: $page) { page in
             switch page {
-            case .folder(let path): FolderPage(path: path) { store.newChatDefaults.folderPath = $0; self.page = nil }
+            case .folder(let path): FolderPage(path: path) { new in change { $0.folderPath = new }; self.page = nil }
             case .models: ModelPage(selection: current.model) { pick($0); self.page = nil }
             }
         }
         .navigationDestination(for: PickPage.self) { page in
-            if case .folder(let path) = page { FolderPage(path: path) { store.newChatDefaults.folderPath = $0; self.page = nil } }
+            if case .folder(let path) = page { FolderPage(path: path) { new in change { $0.folderPath = new }; self.page = nil } }
         }
     }
 
@@ -238,14 +248,23 @@ private struct DefaultsPage: View {
         let wish = form.effort
         form.model = model
         form.settleEffort(store, wish: wish)
-        store.newChatDefaults.model = form.model
-        store.newChatDefaults.effort = form.effort
+        change {
+            $0.model = form.model
+            $0.effort = form.effort
+        }
+    }
+
+    private func change(_ edit: (inout NewChatDefaults) -> Void) {
+        var defaults = store.newChatDefaults
+        edit(&defaults)
+        remote.actions.setNewChatDefaults(defaults)
     }
 }
 
 /// What arrived and could not be used.
 private struct DiagnosticsPage: View {
     @Environment(AppStore.self) private var store
+    @Environment(Remote.self) private var remote
     @State private var copies = 0
 
     private struct Group: Identifiable {
@@ -295,8 +314,18 @@ private struct DiagnosticsPage: View {
                     copies += 1
                 }
                 .sensoryFeedback(.selection, trigger: copies)
-                Button("Clear") { store.diagnostics = Diagnostics() }
+                Button("Clear") { remote.actions.clearDiagnostics() }
             }
+        }
+    }
+}
+
+private extension AlertReach.State {
+    var words: String {
+        switch self {
+        case .on: "On"
+        case .off: "Off"
+        case .refused: "Not working"
         }
     }
 }

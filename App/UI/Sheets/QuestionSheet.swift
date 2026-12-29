@@ -10,7 +10,7 @@ struct AnswerDraft: Equatable {
     var flags: [String: Bool] = [:]
 
     init(for question: Question) {
-        if case .choice(_, let recommended?, _, _) = question.shape { picked = [recommended] }
+        if case .choice(_, let recommended?, _, _) = question.shape, !question.needsUnlock(for: .choice(recommended), in: nil) { picked = [recommended] }
     }
 
     /// The answer, or nil while something it needs is missing.
@@ -198,12 +198,14 @@ struct QuestionSheet: View {
             ConfirmPair(question: question).disabled(!store.isCurrent)
         } else if question.canAnswerHere {
             let isSending = question.phase == .sending
+            let permission = question.chatID.flatMap { store.permissions[$0] }
+            let loosens = draft.answer(to: question).map { question.needsUnlock(for: $0, in: permission) } ?? false
             Button {
-                if let answer = draft.answer(to: question) { remote.actions.answer(id, answer) }
+                if let answer = draft.answer(to: question) { remote.answer(question, answer, in: permission) }
             } label: {
                 ActionLabel(title: question.isUnsent ? "Retry" : "Send answer", busyTitle: "Sending", isBusy: isSending)
             }
-            .buttonStyle(.action(.prominent, isBusy: isSending))
+            .buttonStyle(.action(loosens ? .quiet : .prominent, isBusy: isSending))
             .disabled(isSending || !store.isCurrent || draft.answer(to: question) == nil)
             .accessibilityIdentifier("sendAnswer")
         } else {

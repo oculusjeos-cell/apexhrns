@@ -15,25 +15,32 @@ final class Remote {
     }
 
     func answer(_ approval: Approval, _ decision: Approval.Decision) {
-        gate(approval.needsUnlock(for: decision), "Allow \(approval.title.revealed.prefix(80))") { $0.answer(approval, decision) }
+        let isNeeded = approval.needsUnlock(for: decision) || approval.failure?.reason == .needsUnlock && !decision.isDeny
+        gate(isNeeded, "Allow \(approval.title.markingHidden.prefix(80))") { $0.answer(approval, decision, unlock: $1) }
+    }
+
+    func answer(_ question: Question, _ answer: Answer, in permission: Permission?) {
+        let isNeeded = question.needsUnlock(for: answer, in: permission) || question.failure?.reason == .needsUnlock && !answer.isDecline
+        gate(isNeeded, "Send this answer") { $0.answer(question.id, answer, unlock: $1) }
     }
 
     func setPermission(_ mode: String, from now: Permission, for chat: Chat.ID) {
-        gate(now.loosens(with: mode), "Change what this chat may do") { $0.setPermission(mode, for: chat) }
+        gate(now.needsUnlock(toSwitchTo: mode), "Change what this chat may do") { $0.setPermission(mode, for: chat, unlock: $1) }
     }
 
     func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID) {
-        gate(isOn, "Turn this on for all chats") { $0.setAccess(item, isOn: isOn, in: chat) }
+        gate(isOn, "Turn this on for all chats") { $0.setAccess(item, isOn: isOn, in: chat, unlock: $1) }
     }
 
-    private func gate(_ isNeeded: Bool, _ reason: String, _ act: @escaping (any AppActions) -> Void) {
-        guard isNeeded else { return act(actions) }
+    private func gate(_ isNeeded: Bool, _ reason: String, _ act: @escaping (any AppActions, UnlockProof?) -> Void) {
+        guard isNeeded else { return act(actions, nil) }
         guard !isAsking else { return }
         isAsking = true
         Task {
             let isAllowed = await unlock.confirm(reason)
             isAsking = false
-            if isAllowed { act(actions) }
+            // The only place that makes a proof. It is good for this one action.
+            if isAllowed { act(actions, UnlockProof()) }
         }
     }
 }

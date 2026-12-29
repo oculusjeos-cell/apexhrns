@@ -19,7 +19,7 @@ struct LinkView: View {
             if !isCameraOff {
                 if camera == .authorized, stage == nil {
                     CodeScanner { code in
-                        if canScan { remote.actions.link(with: code) }
+                        if canScan { scanned(code) }
                     }
                     .ignoresSafeArea()
                 }
@@ -68,6 +68,15 @@ struct LinkView: View {
     /// A code came in as a link. The person did not point a camera at it, so it needs a yes.
     private var isAsking: Bool { router.incoming != nil && !isLinked && !isBusy }
 
+    /// Pointing the camera at a code is the yes, unless it means leaving another PC.
+    private func scanned(_ text: String) {
+        if let question = LinkQuestion(text, current: store.link.fingerprint), question.replaces {
+            router.incoming = question
+        } else {
+            remote.actions.link(with: text)
+        }
+    }
+
     private var finder: some View {
         GeometryReader { space in
             let center = CGPoint(x: space.size.width / 2, y: 298)
@@ -91,6 +100,9 @@ struct LinkView: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if isAsking {
+                LinkQuestionView()
+            } else {
             HStack(spacing: 12) {
                 if isLinked {
                     Glyph(.check, size: 26).foregroundStyle(Ink.green)
@@ -104,17 +116,8 @@ struct LinkView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("linkTitle")
             }
-            if isAsking {
-                AnswerPair {
-                    Button("Cancel") { router.incoming = nil }.buttonStyle(.action(.quiet))
-                } right: {
-                    Button("Link") {
-                        if let code = router.incoming { remote.actions.link(with: code) }
-                        router.incoming = nil
-                    }
-                    .buttonStyle(.action(.prominent))
-                }
-            } else if isCameraOff {
+            }
+            if isCameraOff, !isAsking {
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
@@ -136,7 +139,6 @@ struct LinkView: View {
 
     private var title: String {
         if isLinked { return store.link.pcName.map { "Linked to \($0)" } ?? "Linked" }
-        if isAsking { return "Link this iPhone?" }
         if isCameraOff { return "Camera is off" }
         switch store.linking {
         case .linking: return "Linking"

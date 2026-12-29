@@ -86,6 +86,8 @@ extension Approval {
     var sending: Decision? { if case .sending(let decision) = phase { decision } else { nil } }
     var unsent: Decision? { if case .notSent(let decision, _) = phase { decision } else { nil } }
 
+    var failure: ActionFailure? { if case .notSent(_, let failure) = phase { failure } else { nil } }
+
     /// The answer to send again. Never one that was meant for something else.
     var retry: Decision? { hasChanged ? nil : unsent }
 
@@ -107,6 +109,7 @@ extension Approval.Decision {
 }
 
 extension Question {
+    var failure: ActionFailure? { if case .notSent(let failure) = phase { failure } else { nil } }
     var isUnsent: Bool { if case .notSent = phase { true } else { false } }
 
     var heading: String {

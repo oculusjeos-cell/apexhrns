@@ -2,15 +2,6 @@ import ActivityKit
 import UIKit
 import UserNotifications
 
-/// Where Apple's tokens go, so the PC can reach a phone that has the app closed.
-@MainActor
-protocol AlertTokens: AnyObject {
-    func setAlertToken(_ token: Data?)
-    func setActivityStartToken(_ token: Data?)
-    func setActivityToken(_ token: Data, activityID: String) async -> Bool
-    func activityEnded(_ activityID: String) async -> Bool
-}
-
 /// Alerts and their buttons, while the app is closed as well.
 @MainActor
 final class Alerts: NSObject {
@@ -18,8 +9,7 @@ final class Alerts: NSObject {
 
     weak var router: Router?
     var store: AppStore?
-    var answering: (any LockAnswering)?
-    var tokens: (any AlertTokens)?
+    var push: (any PushRegistrar)?
     private var watched: Set<String> = []
     private var isWatching = false
 
@@ -36,7 +26,9 @@ final class Alerts: NSObject {
         switch await center.notificationSettings().authorizationStatus {
         case .notDetermined:
             guard mayAsk, (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true else { return }
-        case .denied: return
+        case .denied:
+            push?.setAlertToken(nil)
+            return
         default: break
         }
         UIApplication.shared.registerForRemoteNotifications()
@@ -48,8 +40,7 @@ final class Alerts: NSObject {
         let center = UNUserNotificationCenter.current()
         let open = Set(store.approvals.filter(\.isOpen).map(\.id) + store.questions.filter(\.isOpen).map(\.id))
         let over = await center.deliveredNotifications().filter { note in
-            let ask = AlertAsk(note.request.content.userInfo)
-            guard let id = ask.approvalID ?? ask.questionID else { return false }
+            guard let alert = VerifiedAlert(note.request), let id = alert.approvalID ?? alert.questionID else { return false }
             return !open.contains(id)
         }
         center.removeDeliveredNotifications(withIdentifiers: over.map(\.request.identifier))
@@ -66,17 +57,17 @@ final class Alerts: NSObject {
     func watchActivities() {
         guard !isWatching else { return }
         isWatching = true
-        Task { for await token in Activity<RunActivity>.pushToStartTokenUpdates { tokens?.setActivityStartToken(token) } }
+        Task { for await token in Activity<RunActivity>.pushToStartTokenUpdates { push?.setActivityStartToken(token) } }
         Task { for await activity in Activity<RunActivity>.activityUpdates { watch(activity) } }
         Activity<RunActivity>.activities.forEach(watch)
     }
 
     private func watch(_ activity: Activity<RunActivity>) {
         guard watched.insert(activity.id).inserted else { return }
-        Task { for await token in activity.pushTokenUpdates { _ = await tokens?.setActivityToken(token, activityID: activity.id) } }
+        Task { for await token in activity.pushTokenUpdates { _ = await push?.setActivityToken(token, activityID: activity.id) } }
         Task {
             for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
-                _ = await tokens?.activityEnded(activity.id)
+                _ = await push?.activityEnded(activity.id)
                 return
             }
         }
@@ -84,70 +75,88 @@ final class Alerts: NSObject {
 
     // MARK: Answers
 
+    /// Only an alert this phone's own extension wrote may name a request. Any other just opens the app.
     private func received(_ response: UNNotificationResponse) async {
         let request = response.notification.request
-        let ask = AlertAsk(request.content.userInfo)
+        guard let alert = VerifiedAlert(request) else { return }
         switch AlertCategory.Action(rawValue: response.actionIdentifier) {
-        case .allow:
-            // Nothing proves yet who wrote this alert, so an Allow from it only leads to the request itself.
-            open(ask)
-            await show(.after(.refused(code: "unverified", text: nil), allow: true, ask: ask, isLast: true), for: ask, replacing: request)
-        case .deny: await answer(ask, allow: false, replacing: request)
-        case .open: open(ask)
-        case nil: if response.actionIdentifier == UNNotificationDefaultActionIdentifier { open(ask) }
+        case .allow where alert.canAllow: await answer(alert, allow: true, replacing: request)
+        case .allow: await show(.after(.refused(code: "incomplete", text: nil), allow: true, title: alert.title, deadline: alert.deadline, isLast: true), for: alert, replacing: request)
+        case .deny: await answer(alert, allow: false, replacing: request)
+        case .open: open(alert)
+        case nil: if response.actionIdentifier == UNNotificationDefaultActionIdentifier { open(alert) }
         }
     }
 
-    private func open(_ ask: AlertAsk) {
-        if let chat = ask.chatID { router?.open(chat) }
-        router?.wanted = ask.approvalID.map { SheetRoute.approval($0) } ?? ask.questionID.map { SheetRoute.question($0) }
+    private func open(_ alert: VerifiedAlert) {
+        if let chat = alert.chatID { router?.open(chat) }
+        router?.wanted = alert.approvalID.map { SheetRoute.approval($0) } ?? alert.questionID.map { SheetRoute.question($0) }
     }
 
-    private func answer(_ ask: AlertAsk, allow: Bool, replacing request: UNNotificationRequest?) async {
-        guard let answering, let id = ask.approvalID else { return }
-        let time = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(time) }
-        // iOS gives about half a minute.
+    private func answer(_ alert: VerifiedAlert, allow: Bool, replacing request: UNNotificationRequest) async {
+        guard let id = alert.approvalID else { return open(alert) }
+        await withTime {
+            await repeated(until: alert.deadline) {
+                await AppCore.quickAnswer.answer(id, allow: allow, digest: alert.digest, shownInFull: alert.shownInFull, deadline: alert.deadline)
+            } then: { result, isLast in
+                await show(.after(result, allow: allow, title: alert.title, deadline: alert.deadline, isLast: isLast), for: alert, replacing: request)
+            }
+        }
+    }
+
+    /// iOS gives about half a minute. The same answer again acts once.
+    private func repeated(until deadline: Date?, _ send: () async -> QuickAnswer.Result, then: (QuickAnswer.Result, Bool) async -> Void) async {
         let waits: [Double] = [3, 6, 9]
-        for (index, wait) in (waits + [0]).enumerated() {
-            let result = await answering.answer(id, allow: allow, digest: ask.digest, shownInFull: ask.shownInFull, deadline: ask.deadline)
-            let isLast = result != .notConfirmed || index == waits.count || ask.deadline.map { $0.timeIntervalSinceNow < wait } ?? false
-            await show(.after(result, allow: allow, ask: ask, isLast: isLast), for: ask, replacing: request)
+        for index in 0...waits.count {
+            let result = await send()
+            var isLast = true
+            if case .notConfirmed = result, index < waits.count { isLast = deadline.map { $0.timeIntervalSinceNow < waits[index] } ?? false }
+            await then(result, isLast)
             if isLast { return }
-            try? await Task.sleep(for: .seconds(wait))
+            try? await Task.sleep(for: .seconds(waits[index]))
         }
     }
 
-    private func show(_ ending: LockEnding, for ask: AlertAsk, replacing request: UNNotificationRequest?) async {
+    private func withTime(_ work: () async -> Void) async {
+        let time = UIApplication.shared.beginBackgroundTask()
+        await work()
+        UIApplication.shared.endBackgroundTask(time)
+    }
+
+    private func show(_ ending: LockEnding, for alert: VerifiedAlert, replacing request: UNNotificationRequest) async {
         let center = UNUserNotificationCenter.current()
-        let id = request?.identifier ?? "ask/\(ask.approvalID ?? "")"
         guard case .alert(let title, let body, let category, let isUrgent) = ending else {
-            return center.removeDeliveredNotifications(withIdentifiers: [id])
+            return center.removeDeliveredNotifications(withIdentifiers: [request.identifier])
         }
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = body
+        content.body = body.escapingPercent
         content.categoryIdentifier = category?.rawValue ?? ""
-        content.threadIdentifier = ask.chatID ?? ""
+        content.threadIdentifier = alert.chatID ?? ""
         content.interruptionLevel = isUrgent ? .timeSensitive : .active
-        content.userInfo = ask.info
-        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        // Never a full one: what this phone writes itself carries no Allow.
+        if category == .limited { content.userInfo = alert.userInfo(for: .limited) }
+        try? await center.add(UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil))
     }
 
     /// Deny from the island. It names no request, so it acts only when exactly one waits.
     private func denyTheOne() async {
-        let delivered = await UNUserNotificationCenter.current().deliveredNotifications().filter { AlertAsk($0.request.content.userInfo).approvalID != nil }
-        if delivered.count == 1, let request = delivered.first?.request {
-            await answer(AlertAsk(request.content.userInfo), allow: false, replacing: request)
+        let delivered = await UNUserNotificationCenter.current().deliveredNotifications().filter { VerifiedAlert($0.request)?.approvalID != nil }
+        if delivered.count == 1, let request = delivered.first?.request, let alert = VerifiedAlert(request) {
+            await answer(alert, allow: false, replacing: request)
         } else if delivered.isEmpty, let open = store?.approvals.filter(\.isOpen), open.count == 1, let approval = open.first {
-            var ask = AlertAsk([:])
-            ask.approvalID = approval.id
-            ask.chatID = approval.chatID
-            ask.digest = approval.digest
-            ask.title = approval.title
-            ask.deadline = approval.deadline
-            await answer(ask, allow: false, replacing: nil)
+            await withTime {
+                await repeated(until: approval.deadline) {
+                    await AppCore.quickAnswer.answer(approval.id, allow: false, digest: approval.digest, shownInFull: approval.shownInFull, deadline: approval.deadline)
+                } then: { _, _ in }
+            }
         }
+    }
+}
+
+private extension VerifiedAlert {
+    init?(_ request: UNNotificationRequest) {
+        self.init(userInfo: request.content.userInfo, categoryIdentifier: request.content.categoryIdentifier)
     }
 }
 
@@ -176,6 +185,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
-        Alerts.shared.tokens?.setAlertToken(token)
+        Alerts.shared.push?.setAlertToken(token)
     }
 }

@@ -54,10 +54,12 @@ struct RootView: View {
 
     private func receive(_ url: URL) {
         let store = session.store
-        switch IncomingLink.decide(url, needsLink: store.needsLink, linking: store.linking, current: nil) {
+        switch IncomingLink.decide(url, needsLink: store.needsLink, linking: store.linking, current: store.link.fingerprint) {
         case .showAsk: store.asks.first.map { session.router.show($0.route) }
-        case .confirm(let code): session.router.incoming = code
-        case .replace, .ignore: break
+        case .ask(let question):
+            session.router.incoming = question
+            if !store.needsLink { session.router.show(.replace) }
+        case .ignore: break
         }
     }
 }
@@ -152,7 +154,7 @@ extension AppStore {
     /// The PC no longer knows this phone. What the phone holds stays, unseen, until it is linked again or erased.
     var wasRemoved: Bool {
         if case .refused(let refusal) = link.phase { return refusal.code == .unlinked }
-        return false
+        return link.phase == .notLinked && link.removal != nil
     }
 }
 

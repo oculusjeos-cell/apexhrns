@@ -155,7 +155,7 @@ struct CodeBlock: View {
     var lineLimit: Int?
 
     var body: some View {
-        Text(verbatim: text.revealed)
+        Text(verbatim: text.markingHidden)
             .font(.machine)
             .lineSpacing(2)
             .foregroundStyle(Ink.label)

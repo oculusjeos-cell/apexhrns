@@ -15,6 +15,11 @@ struct SheetHost: View {
             case .toolDetail(let chat, let step): ToolDetailView(chat: chat, step: step).transition(.opacity)
             case .newChat: NewChatView().transition(.opacity)
             case .pc: PCPage().transition(.opacity)
+            case .replace:
+                FittedPage {
+                    LinkQuestionView().padding(EdgeInsets(top: 32, leading: 24, bottom: 12, trailing: 24))
+                } foot: {}
+                .transition(.opacity)
             case nil: Color.clear
             }
         }

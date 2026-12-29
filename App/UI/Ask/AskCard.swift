@@ -117,6 +117,23 @@ struct AskSubline: View {
     }
 }
 
+/// What the PC warns about this request, above the request itself. Never one of its own inputs.
+struct WarningLine: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Glyph(.warn, size: 16)
+            Text(verbatim: text.markingHidden)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Ink.amber)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("warning")
+    }
+}
+
 struct AskOutcome: View {
     let text: String
     let isSettled: Bool
@@ -162,6 +179,7 @@ private struct ApprovalCardBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
+                if let warning = approval.warning, !warning.isEmpty { WarningLine(text: warning) }
                 // At the largest sizes the input is read in the sheet: the answers must stay on the screen.
                 if typeSize < .accessibility3, let text = approval.singleInput ?? approval.fields.first?.value {
                     Measured(isTooLong: text.count > 1_200, fits: fits(approval.digest)) { isWhole in
@@ -170,7 +188,7 @@ private struct ApprovalCardBody: View {
                     .id(approval.digest)
                 }
                 if typeSize < .accessibility3, !approval.effect.isEmpty {
-                    Text(verbatim: approval.effect.revealed)
+                    Text(verbatim: approval.effect.markingHidden)
                         .font(.footnote)
                         .foregroundStyle(Ink.label2)
                         .padding(.horizontal, 12)
@@ -305,7 +323,7 @@ private struct QuestionCardBody: View {
     @ViewBuilder
     private var buttons: some View {
         switch question.shape {
-        case .confirm where question.bodyText == nil || question.bodyText == shown: ConfirmPair(question: question)
+        case .confirm where question.canAnswerOnCard && (question.bodyText == nil || question.bodyText == shown): ConfirmPair(question: question)
         default:
             AnswerPair {
                 Button("Later") { withMotion(Motion.snap) { remote.actions.setAside(question.id, true) } }
@@ -322,6 +340,7 @@ private struct QuestionCardBody: View {
 /// No and Yes. The pressed one shows what became of it.
 struct ConfirmPair: View {
     @Environment(Remote.self) private var remote
+    @Environment(AppStore.self) private var store
     let question: Question
     @State private var pressed: Bool?
 
@@ -342,7 +361,7 @@ struct ConfirmPair: View {
         let isSending = question.phase == .sending
         return Button {
             pressed = value
-            remote.actions.answer(question.id, .confirm(value))
+            remote.answer(question, .confirm(value), in: question.chatID.flatMap { store.permissions[$0] })
         } label: {
             ActionLabel(title: question.isUnsent && pressed == value ? "Retry" : title, busyTitle: "Sending", isBusy: isSending && pressed == value)
         }

@@ -9,12 +9,13 @@ final class AppSession {
     /// Set when the app shows invented data for a picture or a UI test.
     let stage: Stage?
 
-    init(store: AppStore, actions: any AppActions, stage: Stage? = nil) {
+    init(store: AppStore, actions: any AppActions, push: (any PushRegistrar)? = nil, stage: Stage? = nil) {
         self.store = store
         self.stage = stage
         remote = Remote(actions: actions, unlock: stage == nil ? DeviceUnlock() : OpenUnlock())
         stage?.set(router, store)
         guard stage == nil else { return }
+        Alerts.shared.push = push
         Alerts.shared.store = store
         Alerts.shared.router = router
     }
@@ -27,7 +28,8 @@ final class AppSession {
         }
         // The unit tests run inside the app: no prompts, no camera.
         if isTestHost { return AppSession(store: AppStore(), actions: RecordingActions(), stage: Stage()) }
-        return AppSession(store: AppStore(), actions: RecordingActions())
+        let core = AppCore.live()
+        return AppSession(store: core.store, actions: core.actions, push: core.push)
     }
 }
 
@@ -63,7 +65,10 @@ struct Stage {
         case "settings": router.show(.chat(chat, page: .settings))
         case "tool": router.show(.toolDetail(chat, "s-5"))
         case "new": router.show(.newChat)
-        case "incoming": router.incoming = "apexhrns:link"
+        case "incoming": router.incoming = LinkQuestion(Self.otherPC, current: nil)
+        case "replace":
+            router.incoming = LinkQuestion(Self.otherPC, current: "another")
+            router.show(.replace)
         case "pc": router.show(.pc)
         default: break
         }
