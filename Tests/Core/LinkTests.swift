@@ -1053,6 +1053,7 @@ struct LinkTests {
     /// Replacing with a PC that never answers ends with the code, and the kept one is back by itself.
     @Test func aReplacementThatNeverAnswersGivesUp() async throws {
         let clock = Mutex(Date.now)
+        let pc = ScriptedPC(clock: { clock.withLock { $0 }.milliseconds })
         var timing = LinkTiming()
         timing.firstRetry = 0.02
         timing.longestRetry = 0.05

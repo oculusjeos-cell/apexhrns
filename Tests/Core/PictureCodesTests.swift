@@ -1,6 +1,7 @@
 import CoreImage
 import Testing
 import UIKit
+import Vision
 @testable import ApexHRNS
 
 /// Pictures with invented codes, made here.
@@ -55,31 +56,39 @@ enum Drawn {
 
 @Suite("Codes in pictures")
 struct PictureCodesTests {
-    @Test func probe() {
+    @Test(arguments: [110, 130, 150, 180, 210, 240, 300] as [CGFloat])
+    func probe(width: CGFloat) {
         let text = Drawn.link()
-        print("PROBE: error: modules \(Drawn.code(text).width / 8) length \(text.count)")
         let reader = PictureCodes.Reader()
-        func mark(_ found: Set<String>) -> String { found.contains(text) ? "1" : "0" }
-        for width in [110, 130, 150, 180, 210, 240, 300, 400] as [CGFloat] {
-            for scale in [1, 0.8, 0.66, 0.5] as [CGFloat] {
-                let sharp = Drawn.screenshot([text], width: width)
-                let image = scale == 1 ? sharp : Drawn.soft(sharp, scale)
-                let data = scale == 1 ? image.pngData()! : image.jpegData(compressionQuality: 0.3)!
-                let picture = UIImage(data: data)!.cgImage!
-                var line = "whole \(mark(reader.withCoreImage(picture)))\(mark(reader.withVision(picture)))"
-                for factor in [2, 3, 4] as [CGFloat] {
-                    let pieces = PictureCodes.pieces(width: picture.width, height: picture.height).compactMap { PictureCodes.enlarge(picture, $0, by: factor) }
-                    let core = pieces.reduce(into: Set<String>()) { $0.formUnion(reader.withCoreImage($1)) }
-                    let vision = pieces.reduce(into: Set<String>()) { $0.formUnion(reader.withVision($1)) }
-                    line += " x\(Int(factor)) \(mark(core))\(mark(vision))"
-                }
+        for scale in [1, 0.8, 0.66, 0.5, 0.4] as [CGFloat] {
+            let sharp = Drawn.screenshot([text], width: width)
+            let image = scale == 1 ? sharp : Drawn.soft(sharp, scale)
+            let data = scale == 1 ? image.pngData()! : image.jpegData(compressionQuality: 0.3)!
+            let picture = UIImage(data: data)!.cgImage!
+            var line = "whole \(reader.withCoreImage(picture).count)"
+            let place = CGRect(x: 320, y: 320, width: 640, height: 640)
+            var time = 0.0
+            for factor in [1, 1.5, 2, 3, 4] as [CGFloat] {
+                let piece = PictureCodes.enlarge(picture, place, by: factor)!
                 let start = Date.now
-                let all = mark(PictureCodes.texts(in: data) ?? [])
-                print("PROBE: error: \(Int(width)) \(scale) \(line) all \(all) \(Int(Date.now.timeIntervalSince(start) * 1_000))ms")
+                line += " x\(factor) \(reader.withCoreImage(piece).count)"
+                time = Date.now.timeIntervalSince(start)
+                if scale == 1, width == 180 {
+                    let start = Date.now
+                    let vision = reader.withVision(piece).count
+                    print("PROBE: error: time x\(factor) core \(Int(time * 1_000)) vision \(Int(Date.now.timeIntervalSince(start) * 1_000)) found \(vision)")
+                }
             }
+            print("PROBE: error: \(Int(width)) \(scale) \(line)")
         }
-        let start = Date.now
-        _ = PictureCodes.texts(in: Drawn.screenshot([], width: 1).pngData()!)
-        print("PROBE: error: nothing \(Int(Date.now.timeIntervalSince(start) * 1_000))ms")
+    }
+
+    @Test func visionError() {
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        do {
+            try VNImageRequestHandler(cgImage: Drawn.code(Drawn.link())).perform([request])
+            print("PROBE: error: vision \(request.results?.count ?? -1) revision \(request.revision) of \(VNDetectBarcodesRequest.supportedRevisions)")
+        } catch { print("PROBE: error: vision threw \((error as NSError).domain) \((error as NSError).code)") }
     }
 }
