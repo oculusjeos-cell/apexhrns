@@ -51,6 +51,7 @@ extension Engine {
             _ = resolve(id)
             if let alerts { store.reach.alerts = alerts }
             if let cards { store.reach.cards = cards }
+            if [alerts, cards].contains(where: { $0?.isRefusedToken == true }) { push?.tokenRefused() }
         case .permissionWaiting(let chat, let mode, let until):
             store.permissions[chat]?.waiting = Permission.Waiting(mode: mode, until: until)
             // The PC now waits for a click there, so the answer takes as long as that may.

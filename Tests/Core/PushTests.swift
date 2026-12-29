@@ -106,6 +106,26 @@ struct PushDeskTests {
         #expect(vault.content?.key(named: first.id) == nil)
     }
 
+    /// The PC does not try a token again that Apple turned down once, unless it is taken back first.
+    @Test func aRefusedTokenIsGivenAgainOnce() {
+        let rig = Rig.live(), vault = MemoryNotifyVault()
+        let desk = makeDesk(rig, vault)
+        desk.setAlertToken(token)
+        rig.link.forget()
+        func refuse() {
+            rig.link.say(["t": "push.register.result", "id": rig.link.last("push.register")?["id"] ?? .null, "ok": false, "code": "token-refused", "error": "No."])
+        }
+        refuse()
+        #expect(rig.link.types == ["push.unregister", "push.register"])
+        #expect(rig.link.last("push.register")?["alertToken"]?.string == String(repeating: "ab", count: 32))
+        rig.link.say(["t": "push.unregister.result", "id": rig.link.last("push.unregister")?["id"] ?? .null, "ok": true])
+        refuse()
+        rig.link.say(["t": "push.state", "alert": "token-refused", "start": "on"])
+        #expect(rig.link.types == ["push.unregister", "push.register"])
+        #expect(rig.store.reach.alerts == .refused(code: "token-refused", text: nil))
+        #expect(vault.content?.alertToken == token)
+    }
+
     @Test func turningItOffTellsThePCAndDropsTheKeys() throws {
         let rig = Rig.live(), vault = MemoryNotifyVault()
         let desk = makeDesk(rig, vault)
