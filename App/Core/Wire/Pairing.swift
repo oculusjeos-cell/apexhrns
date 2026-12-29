@@ -98,7 +98,7 @@ struct LinkCode: Equatable, Sendable {
 
     init(_ text: String) throws(Problem) {
         guard text.utf8.count <= 2_048, let parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme?.lowercased() == "apexhrns", parts.path == "link" else { throw .notAnApexCode }
+              parts.scheme?.lowercased() == "apexhrns", Self.isLink(parts) else { throw .notAnApexCode }
         var values: [String: String] = [:]
         for item in parts.queryItems ?? [] {
             guard values.updateValue(item.value ?? "", forKey: item.name) == nil else { throw .notAnApexCode }
@@ -118,6 +118,12 @@ struct LinkCode: Equatable, Sendable {
         self.expiresAt = Date(timeIntervalSince1970: TimeInterval(seconds))
         self.fingerprint = fingerprint
         pcName = values["n"].flatMap(Self.label)
+    }
+
+    /// `apexhrns:link` in a QR code, or `apexhrns://link` in a text, where iOS makes only that one a link.
+    private static func isLink(_ parts: URLComponents) -> Bool {
+        guard let host = parts.host else { return parts.path == "link" }
+        return host == "link" && parts.path.isEmpty && parts.port == nil && parts.user == nil && parts.password == nil
     }
 
     /// A name from outside, safe to put into a sentence: one line, no characters that hide or turn text.

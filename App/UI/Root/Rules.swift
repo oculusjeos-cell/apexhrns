@@ -18,8 +18,8 @@ enum IncomingLink: Equatable {
     /// `current` is the fingerprint of the PC this phone knows, if any. `isRefused`: that PC does not let the phone in now.
     static func decide(_ url: URL, needsLink: Bool, linking: LinkingState, current: String?, isRefused: Bool = false) -> IncomingLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.scheme?.lowercased() == "apexhrns",
-              parts.host == nil, parts.fragment == nil else { return .ignore }
-        if parts.path == "ask", parts.query == nil { return needsLink ? .ignore : .showAsk }
+              parts.fragment == nil else { return .ignore }
+        if parts.host == nil, parts.path == "ask", parts.query == nil { return needsLink ? .ignore : .showAsk }
         guard let question = LinkQuestion(url.absoluteString, current: current) else { return .ignore }
         switch linking {
         case .linking, .waitingForPC: return .ignore

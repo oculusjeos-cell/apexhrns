@@ -389,6 +389,25 @@ struct ProvisionalVectorTests {
         }
     }
 
+    /// The same link as a person taps it in a text.
+    @Test func theSpellingWithSlashes() throws {
+        let good = try vectors.vector("9_link").string("text")
+        func spelled(_ start: String) -> String { good.replacingOccurrences(of: "apexhrns:link?", with: start) }
+        #expect(spelled("apexhrns://link?") != good)
+        #expect(try LinkCode(spelled("apexhrns://link?")) == LinkCode(good))
+        #expect(try LinkCode(" " + spelled("APEXHRNS://link?") + "\n") == LinkCode(good))
+        for start in [
+            "apexhrns://other?", "apexhrns://link/extra?", "apexhrns://link/?", "apexhrns:///link?", "apexhrns://link:1?", "apexhrns://me@link?",
+            "apexhrns://link.example.com?", "apexhrns:/link?", "apexhrns:link/extra?",
+        ] {
+            #expect(throws: LinkCode.Problem.notAnApexCode, "\(start)") { try LinkCode(spelled(start)) }
+        }
+        let slashed = spelled("apexhrns://link?")
+        for text in [slashed + "&v=1", slashed + "&x=" + String(repeating: "a", count: 2_048)] {
+            #expect(throws: LinkCode.Problem.notAnApexCode) { try LinkCode(text) }
+        }
+    }
+
     @Test func codesThatAreNotOurs() throws {
         let good = try vectors.vector("9_link").string("text")
         for text in [

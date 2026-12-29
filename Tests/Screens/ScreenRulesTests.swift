@@ -88,6 +88,18 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertFalse(router.isChoosingPC)
     }
 
+    func testTheSpellingWithSlashesOnlyAsksToo() throws {
+        let slashed = code.replacingOccurrences(of: "apexhrns:link", with: "apexhrns://link")
+        for (needsLink, current) in [(true, nil), (false, other)] as [(Bool, String?)] {
+            let question = try XCTUnwrap(LinkQuestion(slashed, current: current))
+            XCTAssertEqual(try decide(slashed, needsLink: needsLink, current: current), .ask(question))
+            XCTAssertEqual(question.code, try LinkCode(code))
+            XCTAssertEqual(question.replaces, !needsLink)
+        }
+        XCTAssertEqual(try decide(slashed, needsLink: false, current: same), .ignore)
+        XCTAssertEqual(try decide(slashed + "#more"), .ignore)
+    }
+
     func testLinkingCanBeGivenUpWhenItTakesLong() {
         func offered(_ state: LinkingState, needsLink: Bool = true, isTaken: Bool = false, waited: TimeInterval = 0) -> Bool {
             GivingUp.isOffered(state, needsLink: needsLink, isTaken: isTaken, waited: waited)
@@ -120,6 +132,7 @@ final class ScreenRulesTests: XCTestCase {
             code + "#more", code + "&x=" + String(repeating: "a", count: 2_100),
         ]
         for text in broken { XCTAssertEqual(try decide(text), .ignore, String(text.prefix(80))) }
+        XCTAssertEqual(try decide("apexhrns://ask", needsLink: false), .ignore)
         XCTAssertEqual(try decide("apexhrns:ask", needsLink: false), .showAsk)
         XCTAssertEqual(try decide("apexhrns:ask"), .ignore)
     }
