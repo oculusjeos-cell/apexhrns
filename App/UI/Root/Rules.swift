@@ -18,6 +18,8 @@ enum IncomingLink: Equatable {
         guard let question = LinkQuestion(url.absoluteString, current: current) else { return .ignore }
         switch linking {
         case .linking, .waitingForPC: return .ignore
+        // Still trying to replace the PC.
+        case .noNetwork where !needsLink: return .ignore
         default: break
         }
         // Linked, and either to this very PC or to one we cannot compare: nothing to do.

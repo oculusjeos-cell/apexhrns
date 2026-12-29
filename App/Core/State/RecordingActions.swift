@@ -15,6 +15,7 @@ final class RecordingActions: AppActions {
     func link(with code: String) { note("link") }
     func confirmReplace() { note("confirmReplace") }
     func cancelReplace() { note("cancelReplace") }
+    func cancelLinking() { note("cancelLinking") }
     func unlink() { note("unlink") }
     func didBecomeActive() { note("active") }
     func didEnterBackground() { note("background") }

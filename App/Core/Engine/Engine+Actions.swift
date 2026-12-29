@@ -34,6 +34,12 @@ extension Engine: AppActions {
         store.replacement = nil
     }
 
+    /// The link says what is left: scanning again, and the kept PC connects as before.
+    func cancelLinking() {
+        cancelReplace()
+        link.cancelLinking()
+    }
+
     func unlink() {
         link.unlink()
         forgetPC()
@@ -44,7 +50,7 @@ extension Engine: AppActions {
     // MARK: Being on screen
 
     func didBecomeActive() {
-        guard isLinkReadable(), link.isLinked else { return }
+        guard isLinkReadable(), link.isLinked || link.isLinking else { return }
         if store.link.phase == .live { store.link.phase = .connecting }
         link.connect()
     }

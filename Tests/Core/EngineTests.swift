@@ -400,6 +400,40 @@ struct EngineConnectionTests {
         #expect(store.linking == .scanning)
     }
 
+    @Test func givingUpALinkErasesNothing() {
+        let first = Rig.live()
+        first.engine.didEnterBackground()
+        let refusal = Refusal(code: .unlinked, text: "Gone")
+        let link = ScriptedLink()
+        link.isLinked = false
+        link.removal = refusal
+        let store = AppStore()
+        let engine = Engine(store: store, link: link, cache: first.cache)
+        engine.link(with: code("a"))
+        // Another PC than the kept one, so it asks first.
+        engine.confirmReplace()
+        #expect(link.codes.count == 1)
+        link.onEvent?(.linking(.waitingForPC("Say yes on the PC.")))
+        // Coming back to the app goes on with it.
+        engine.didEnterBackground()
+        engine.didBecomeActive()
+        #expect(link.connects == 1)
+
+        engine.cancelLinking()
+        #expect(store.linking == .scanning)
+        #expect(store.replacement == nil)
+        #expect(store.link.phase == .notLinked)
+        #expect(store.link.removal == refusal)
+        #expect(store.link.fingerprint == "this-pc")
+        #expect(first.cache.state()?.chats.map(\.id) == ["c1"])
+
+        // The chats are there for the PC that knew them.
+        link.isLinked = true
+        link.removal = nil
+        engine.receive(.linked(isSamePC: true, pcName: "Studio"))
+        #expect(store.chats.map(\.id) == ["c1"])
+    }
+
     @Test func comesBackFromItsOwnCopy() {
         let first = Rig.live()
         first.open("c1", [["id": "u1", "role": "user", "content": "x", "ts": 1]])

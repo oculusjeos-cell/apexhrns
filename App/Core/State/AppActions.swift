@@ -13,6 +13,9 @@ protocol AppActions: AnyObject {
     /// Leaves the current PC for the one whose code was scanned.
     func confirmReplace()
     func cancelReplace()
+    /// Stops the linking that is under way. The PC of before and its chats stay, and nothing is erased.
+    func cancelLinking()
+    /// Erases the link and everything of the PC on this phone.
     func unlink()
 
     // Being on screen

@@ -45,6 +45,10 @@ protocol PCLink: AnyObject {
     /// Messages leave in the order of these calls, each sealed as it leaves.
     func send(_ message: JSONValue)
     func link(with code: LinkCode)
+    /// A code is being used and no PC has taken this phone with it yet.
+    var isLinking: Bool { get }
+    /// Gives up that attempt and goes back to what was kept before it. Without one it does nothing.
+    func cancelLinking()
     func unlink()
     func rename(pc: String)
 }
@@ -71,6 +75,8 @@ final class SocketLink: PCLink {
     private let label: String
     private let now: @Sendable () -> Date
     private var saved: SavedLink?
+    /// The code in use and what became of it so far. It outlives a disconnect, so linking goes on after the app was away.
+    private var attempt: (link: SavedLink, code: LinkCode)?
     private var isLoaded = false
     private var run: Task<Void, Never>?
     private var session: LinkSession?
@@ -104,6 +110,7 @@ final class SocketLink: PCLink {
     private var usable: SavedLink? { saved.flatMap { $0.removal == nil ? $0 : nil } }
 
     var isLinked: Bool { usable != nil }
+    var isLinking: Bool { attempt != nil }
     var fingerprint: String? { saved?.fingerprint }
     var pcName: String? { saved?.pcName }
     var removal: Refusal? { saved?.removal.map { Refusal(code: .unlinked, text: $0) } }
@@ -112,6 +119,10 @@ final class SocketLink: PCLink {
         guard run == nil else { return }
         guard load() else {
             onEvent?(.denied(.unreadable))
+            return
+        }
+        if let attempt {
+            start(attempt.link, code: attempt.code)
             return
         }
         guard let usable else {
@@ -135,6 +146,7 @@ final class SocketLink: PCLink {
     func send(_ message: JSONValue) { outbox?.yield(message) }
 
     func link(with code: LinkCode) {
+        attempt = nil
         disconnect()
         guard load() else {
             onEvent?(.linking(.failed(Refusal.unreadable.text)))
@@ -142,21 +154,37 @@ final class SocketLink: PCLink {
         }
         guard code.expiresAt > now() else {
             onEvent?(.linking(.expired))
+            finish(wasLinking: true)
             return
         }
         // The same keys again when this phone links to the same PC once more.
         let known = saved?.fingerprint == code.fingerprint ? saved : nil
         guard let keys = known?.keys ?? (try? SavedKeys.make()) else {
             onEvent?(.linking(.failed("This iPhone could not make its key.")))
+            finish(wasLinking: true)
             return
         }
         onEvent?(.linking(.linking))
-        start(SavedLink(
+        let link = SavedLink(
             fingerprint: code.fingerprint, relay: code.relay, bridgeID: code.bridgeID, keys: keys, highestEpoch: known?.highestEpoch ?? 0
-        ), code: code)
+        )
+        attempt = (link, code)
+        start(link, code: code)
+    }
+
+    func cancelLinking() {
+        guard isLinking else { return }
+        attempt = nil
+        disconnect()
+        onEvent?(.linking(.scanning))
+        guard isLinked else { return }
+        // The kept link was let go for the attempt.
+        onEvent?(.lost)
+        connect()
     }
 
     func unlink() {
+        attempt = nil
         disconnect()
         erase()
         onEvent?(.notLinked)
@@ -198,7 +226,9 @@ final class SocketLink: PCLink {
         var wait = timing.firstRetry
         guard let keys = try? link.keys.open() else {
             guard !Task.isCancelled else { return }
-            onEvent?(.denied(Refusal(code: .other("bad-keys"), text: "This iPhone could not open its key. Link it again.")))
+            let text = "This iPhone could not open its key. Link it again."
+            onEvent?(code == nil ? .denied(Refusal(code: .other("bad-keys"), text: text)) : .linking(.failed(text)))
+            attempt = nil
             run = nil
             return
         }
@@ -235,10 +265,10 @@ final class SocketLink: PCLink {
                         link.pcName = grant.pcName ?? link.pcName
                         link.linkedAt = grant.linkedAt
                         // A first link is saved only once the PC took the proof.
-                        if code == nil { keep(link) }
+                        if code == nil { keep(link) } else { attempt?.link = link }
                     case .forgetChannel:
                         link.channel = nil
-                        if code == nil { keep(link) }
+                        if code == nil { keep(link) } else { attempt?.link = link }
                     case .ready:
                         wait = timing.firstRetry
                         // Not before: anyone can name an epoch, only the PC has its keys.
@@ -246,6 +276,7 @@ final class SocketLink: PCLink {
                         link.highestEpoch = max(link.highestEpoch, ticket.channel.epoch)
                         if code != nil {
                             code = nil
+                            attempt = nil
                             let isSamePC = saved?.fingerprint == link.fingerprint
                             if isSamePC { link.pcName = link.pcName ?? saved?.pcName }
                             keep(link)
@@ -292,6 +323,7 @@ final class SocketLink: PCLink {
     }
 
     private func finish(wasLinking: Bool) {
+        attempt = nil
         run = nil
         endSession()
         // A link that did not work out leaves the old one as it was.

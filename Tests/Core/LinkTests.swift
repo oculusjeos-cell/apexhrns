@@ -418,6 +418,94 @@ struct LinkTests {
         link.disconnect()
     }
 
+    // MARK: Giving up
+
+    @Test func aFirstLinkGivenUpLeavesNothing() async throws {
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        let frames = pc.frames.count
+        link.cancelLinking()
+        #expect(ears.linking.last == .scanning)
+        #expect(!link.isLinking)
+        #expect(!link.isLinked)
+        // The person says yes on the PC after all.
+        let events = ears.events.count
+        pc.denial = nil
+        pc.askForProof()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(ears.events.count == events)
+        #expect(pc.frames.count == frames)
+        #expect(pc.asked == [true])
+        #expect(vault.content == nil)
+        // Without an attempt it does nothing, and the same code still works.
+        link.cancelLinking()
+        #expect(ears.events.count == events)
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.readies == 1 })
+        link.disconnect()
+    }
+
+    @Test func aLateAnswerAfterGivingUpChangesNothing() async throws {
+        pc.delay = .milliseconds(150)
+        let (link, ears) = try linking()
+        #expect(await eventually { pc.asked == [true] })
+        link.cancelLinking()
+        let events = ears.events.count
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(ears.events.count == events)
+        #expect(ears.linking.last == .scanning)
+        #expect(pc.asked == [true])
+        #expect(pc.connections == 0)
+        #expect(vault.content == nil)
+    }
+
+    @Test func givingUpAfterARemovalKeepsWhatWasKept() async throws {
+        let (link, ears) = try await linked()
+        try remove(nil, .socket)
+        #expect(await eventually { ears.removals == [false] })
+        let before = try #require(vault.content)
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        let connections = pc.connections
+        link.cancelLinking()
+        #expect(ears.linking.last == .scanning)
+        #expect(vault.content == before)
+        #expect(link.removal != nil)
+        #expect(link.fingerprint == pc.fingerprint)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(pc.connections == connections)
+    }
+
+    @Test func givingUpGoesBackToTheKeptPC() async throws {
+        let (link, ears) = try await linked()
+        let before = try #require(vault.content)
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        pc.denial = nil
+        link.cancelLinking()
+        #expect(await eventually { ears.readies == 2 })
+        #expect(ears.linked == [false])
+        #expect(vault.content == before)
+        link.disconnect()
+    }
+
+    /// Whoever walks to the PC to say yes puts the phone away.
+    @Test func linkingGoesOnAfterTheAppWasAway() async throws {
+        pc.denial = ("waiting-approval", "Say yes on the PC.")
+        let (link, ears) = try linking()
+        #expect(await eventually { ears.linking.last == .waitingForPC("Say yes on the PC.") })
+        link.disconnect()
+        #expect(link.isLinking)
+        pc.denial = nil
+        link.connect()
+        #expect(await eventually { ears.linked == [false] && ears.readies == 1 })
+        #expect(!link.isLinking)
+        link.disconnect()
+    }
+
     // MARK: Every no
 
     enum Ending: CaseIterable { case lifeOver, signedOut, noReason, resync, closedOnly }

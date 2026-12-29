@@ -49,12 +49,25 @@ struct LinkView: View {
         .group("link")
     }
 
-    private var isLinked: Bool { !store.needsLink || stage?.route == "linked" }
+    private var isLinked: Bool { !store.needsLink && !store.isReplacing || stage?.route == "linked" }
 
-    private var isWaiting: Bool { if case .waitingForPC = store.linking { !isLinked } else { false } }
+    /// Replacing the PC did not work, and the one of before is back. It is said before Home returns.
+    private var isKept: Bool {
+        guard isLinked else { return false }
+        return switch store.linking {
+        case .expired, .failed: true
+        default: false
+        }
+    }
+
+    private var canGiveUp: Bool {
+        if store.isReplacing { return true }
+        return if case .waitingForPC = store.linking { !isLinked } else { false }
+    }
 
     private var isBusy: Bool {
-        switch store.linking {
+        if store.isReplacing { return true }
+        return switch store.linking {
         case .linking, .waitingForPC: true
         default: false
         }
@@ -92,7 +105,7 @@ struct LinkView: View {
                     .compositingGroup()
                 }
             FinderEdge(closed: isLinked || isBusy ? 1 : 0)
-                .stroke(isLinked ? Ink.green : flashes ? Ink.red : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .stroke(isLinked && !isKept ? Ink.green : flashes ? Ink.red : .white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                 .frame(width: Self.hole, height: Self.hole)
                 .position(center)
                 .animated(Motion.snap, value: isLinked || isBusy)
@@ -106,7 +119,9 @@ struct LinkView: View {
                 LinkQuestionView()
             } else {
             HStack(spacing: 12) {
-                if isLinked {
+                if isKept {
+                    EmptyView()
+                } else if isLinked {
                     Glyph(.check, size: 26).foregroundStyle(Ink.green)
                 } else if isBusy {
                     ProgressView()
@@ -125,9 +140,8 @@ struct LinkView: View {
                 }
                 .buttonStyle(.action(.prominent))
             }
-            // Not after a removal: giving up there would also erase the chats that are still here.
-            if isWaiting, !store.wasRemoved {
-                Button("Cancel") { remote.actions.unlink() }.buttonStyle(.action(.quiet))
+            if canGiveUp {
+                Button("Cancel") { remote.actions.cancelLinking() }.buttonStyle(.action(.quiet))
             }
             if store.wasRemoved, !isLinked, !isAsking {
                 ConfirmRow(title: "Erase chats from this iPhone", question: "Erase for good?", verb: "Erase", isEnabled: !isBusy) {
@@ -144,7 +158,7 @@ struct LinkView: View {
     }
 
     private var title: String {
-        if isLinked { return store.link.pcName.map { "Linked to \($0)" } ?? "Linked" }
+        if isLinked, !isKept { return store.link.pcName.map { "Linked to \($0)" } ?? "Linked" }
         if isCameraOff { return "Camera is off" }
         switch store.linking {
         case .linking: return "Linking"

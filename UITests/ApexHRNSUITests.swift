@@ -232,6 +232,8 @@ final class ApexHRNSUITests: XCTestCase {
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")
         XCTAssertTrue(app.buttons["Cancel"].exists, "waiting can be given up")
+        show("10g-link-waiting-replacing", "homeQuiet", "-route", "replacing")
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5), "replacing a PC can be given up")
         show("10h-link-not-apex", "linkNotApex")
         show("10i-link-no-network", "linkNoNetwork")
     }

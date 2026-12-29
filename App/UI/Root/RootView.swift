@@ -8,7 +8,7 @@ struct RootView: View {
 
     init(session: AppSession) {
         self.session = session
-        _showsLink = State(initialValue: session.store.needsLink || session.stage?.showsLink == true)
+        _showsLink = State(initialValue: session.store.showsLink || session.stage?.showsLink == true)
     }
 
     var body: some View {
@@ -38,14 +38,14 @@ struct RootView: View {
             default: break
             }
         }
-        .task(id: session.store.needsLink) {
-            if session.store.needsLink {
+        .task(id: session.store.showsLink) {
+            if session.store.showsLink {
                 session.router.sheetShown = false
                 session.router.path = []
                 withMotion(Motion.settle) { showsLink = true }
             } else if showsLink, session.stage?.showsLink != true {
                 // "Linked to" stays for a moment before the first list.
-                try? await Task.sleep(for: .seconds(1.2))
+                try? await Task.sleep(for: .seconds(session.store.linking == .scanning ? 1.2 : 2.5))
                 guard !Task.isCancelled else { return }
                 withMotion(Motion.settle) { showsLink = false }
             }
@@ -150,6 +150,17 @@ extension AppStore {
         default: false
         }
     }
+
+    /// Another PC's code is being used while this one's link is kept. Without a network it keeps trying.
+    var isReplacing: Bool {
+        guard !needsLink else { return false }
+        return switch linking {
+        case .linking, .waitingForPC, .noNetwork: true
+        default: false
+        }
+    }
+
+    var showsLink: Bool { needsLink || isReplacing }
 
     /// The PC no longer knows this phone. What the phone holds stays, unseen, until it is linked again or erased.
     var wasRemoved: Bool {

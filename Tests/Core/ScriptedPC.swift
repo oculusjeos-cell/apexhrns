@@ -25,6 +25,8 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     /// The relay's no to the code only, and to the phone's own key only.
     var codeProblem: RelayProblem?
     var keyProblem: RelayProblem?
+    /// The relay answers this late, also when nobody waits any more.
+    var delay: Duration?
     var denial: (code: String?, reason: String)?
     /// Pretend the phone's proof is unknown, once or always.
     var rejectsNextProof = false
@@ -80,8 +82,9 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     var asked: [Bool] { lock.withLock { asks } }
 
     func ticket(relay: URL, bridgeID: String, keys: any DeviceKeys, code: LinkCode?) async throws -> Ticket {
-        try lock.withLock {
-            asks.append(code != nil)
+        lock.withLock { asks.append(code != nil) }
+        if let delay { await Task.detached { try? await Task.sleep(for: delay) }.value }
+        return try lock.withLock {
             if let problem = signInProblem ?? (code == nil ? keyProblem : codeProblem) { throw problem }
             phoneID = keys.clientID
             return Ticket(value: "ticket", channel: channelID, clockOffset: 0, isPCOnline: isOnline)
@@ -285,7 +288,16 @@ final class ScriptedLink: PCLink {
     func disconnect() { disconnects += 1 }
     func reconnect() { reconnects += 1 }
     func send(_ message: JSONValue) { sent.append(message) }
-    func link(with code: LinkCode) { codes.append(code) }
+    var isLinking = false
+    func link(with code: LinkCode) {
+        codes.append(code)
+        isLinking = true
+    }
+    func cancelLinking() {
+        guard isLinking else { return }
+        isLinking = false
+        onEvent?(.linking(.scanning))
+    }
     func unlink() {
         isLinked = false
         removal = nil
