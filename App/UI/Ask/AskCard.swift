@@ -350,21 +350,23 @@ struct ConfirmPair: View {
 
     var body: some View {
         if case .confirm(let yes, let no) = question.shape {
+            // Read here, not only in the closure, so that a press always shows.
+            let pressed = pressed
             Steady([question.id, question.message ?? ""]) { isSteady in
                 AnswerPair {
-                    button(no ?? "No", false)
+                    button(no ?? "No", false, pressed)
                 } right: {
-                    button(yes ?? "Yes", true)
+                    button(yes ?? "Yes", true, pressed)
                 }
                 .disabled(!isSteady)
             }
         }
     }
 
-    private func button(_ title: String, _ value: Bool) -> some View {
+    private func button(_ title: String, _ value: Bool, _ pressed: Bool?) -> some View {
         let isSending = question.phase == .sending
         return Button {
-            pressed = value
+            self.pressed = value
             remote.answer(question, .confirm(value), in: question.chatID.flatMap { store.permissions[$0] })
         } label: {
             ActionLabel(title: question.isUnsent && pressed == value ? "Retry" : title, busyTitle: "Sending", isBusy: isSending && pressed == value)

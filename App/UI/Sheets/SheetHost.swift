@@ -46,16 +46,34 @@ struct SheetHost: View {
     }
 }
 
+/// How far a page is on screen, a page that fits and one that scrolls alike.
+struct PagePlace: Equatable {
+    var content: CGFloat = 0
+    var container: CGFloat = 0
+    /// How far down the content goes that is on screen, what the foot covers included.
+    var bottom: CGFloat = 0
+    var covered: CGFloat = 0
+
+    nonisolated init(_ geometry: ScrollGeometry) {
+        content = geometry.contentSize.height
+        container = geometry.containerSize.height
+        bottom = geometry.visibleRect.maxY
+        covered = geometry.contentInsets.bottom
+    }
+
+    /// Before the first layout everything is zero, and nothing was seen. The last 8 points of a page are empty.
+    var isAtEnd: Bool { content > 0 && container > 0 && bottom - covered >= content - 8 }
+}
+
 /// A page as tall as what is in it. Taller than the screen, it scrolls and keeps its foot in place.
 struct FittedPage<Content: View, Foot: View>: View {
     @Environment(Router.self) private var router
     @ViewBuilder let content: Content
     @ViewBuilder let foot: Foot
-    /// Whether the page shows all of its content without scrolling.
-    var fits: (Bool) -> Void = { _ in }
+    /// What of the page is on screen, each time it changes.
+    var place: (PagePlace) -> Void = { _ in }
     @State private var contentHeight: CGFloat = 0
     @State private var footHeight: CGFloat = 0
-    @State private var space = CGSize.zero
 
     var body: some View {
         ScrollView {
@@ -66,8 +84,7 @@ struct FittedPage<Content: View, Foot: View>: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        // The height, and below it what is inset.
-        .onGeometryChange(for: CGSize.self) { CGSize(width: $0.safeAreaInsets.bottom, height: $0.size.height) } action: { space = $0 }
+        .onScrollGeometryChange(for: PagePlace.self, of: PagePlace.init) { _, new in place(new) }
         .softEdges()
         // The glass has no background to put behind the foot, so the page itself ends above it.
         .mask {
@@ -82,14 +99,6 @@ struct FittedPage<Content: View, Foot: View>: View {
         .onChange(of: contentHeight + footHeight + router.pinned, initial: true) { _, height in
             if contentHeight > 0 { router.fit(height) }
         }
-        .onChange(of: isWhole, initial: true) { _, isWhole in fits(isWhole) }
-    }
-
-    private var isWhole: Bool {
-        // What the foot covers is no room, whether the system counts it as inset or not.
-        let room = space.width >= footHeight ? space.height : space.height - footHeight
-        // The last 8 points are empty.
-        return contentHeight > 0 && footHeight > 0 && contentHeight <= room + 8
     }
 }
 

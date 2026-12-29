@@ -317,8 +317,10 @@ final class ApexHRNSUITests: XCTestCase {
     }
     /// A short request can be allowed a moment after it opened.
     private func waitForAllow() {
-        let isOn = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: sheet.buttons["allow"].firstMatch)
-        XCTAssertEqual(XCTWaiter().wait(for: [isOn], timeout: 20), .completed, "Allow turns on")
+        let allow = sheet.buttons["allow"].firstMatch
+        let isOn = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: allow)
+        let result = XCTWaiter().wait(for: [isOn], timeout: 20)
+        XCTAssertEqual(result, .completed, "Allow turns on: \(result == .completed ? "" : String(describing: allow.value))")
     }
     private var composer: CGRect { app.descendants(matching: .any)["composer"].firstMatch.frame }
 

@@ -1,3 +1,5 @@
+import SwiftUI
+import Testing
 import XCTest
 @testable import ApexHRNS
 
@@ -305,5 +307,66 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertEqual(AlertCategory.full.actions.first?.options, [.authenticationRequired])
         XCTAssertEqual(AlertCategory.limited.actions.map(\.title), ["Open", "Deny"])
         XCTAssertEqual(AlertCategory.question.actions.map(\.title), ["Open"])
+    }
+}
+
+/// Allow needs the whole request shown, whether it fits or scrolls.
+@MainActor
+@Suite("Reading a request to its end")
+struct ReadingTests {
+    private func place(content: CGFloat, container: CGFloat = 400, offset: CGFloat = 0, foot: CGFloat = 100) -> PagePlace {
+        PagePlace(ScrollGeometry(
+            contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 390, height: content),
+            contentInsets: EdgeInsets(top: 0, leading: 0, bottom: foot, trailing: 0), containerSize: CGSize(width: 390, height: container)
+        ))
+    }
+
+    @Test func nothingIsSeenBeforeTheFirstLayout() {
+        #expect(!place(content: 0, container: 0, foot: 0).isAtEnd)
+        #expect(!place(content: 0).isAtEnd)
+        #expect(!place(content: 300, container: 0, foot: 0).isAtEnd)
+    }
+
+    @Test func aRequestThatFitsIsSeenWhole() {
+        #expect(place(content: 300).isAtEnd)
+        #expect(place(content: 120).isAtEnd)
+    }
+
+    @Test func whatTheButtonsCoverIsNotSeen() {
+        #expect(!place(content: 320).isAtEnd)
+        #expect(!place(content: 390).isAtEnd)
+    }
+
+    @Test func aLongRequestIsSeenAtItsEnd() {
+        #expect(!place(content: 1_000).isAtEnd)
+        #expect(!place(content: 1_000, offset: 600).isAtEnd)
+        #expect(place(content: 1_000, offset: 700).isAtEnd)
+    }
+
+    @Test func onceReadItStaysReadAndAnotherOneStartsAgain() {
+        let reading = Reading()
+        reading.finish("a")
+        #expect(reading.digest == nil, "nothing was laid out yet")
+        reading.moved(to: place(content: 1_000))
+        reading.finish("a")
+        #expect(reading.digest == nil)
+        reading.moved(to: place(content: 1_000, offset: 700))
+        reading.finish("a")
+        reading.moved(to: place(content: 1_000))
+        #expect(reading.digest == "a", "scrolled back up")
+        reading.finish("b")
+        #expect(reading.digest == "a", "the new one was not read, so Allow is off for it")
+    }
+
+    @Test func textThatGrowsIsReadAgain() {
+        let reading = Reading()
+        reading.moved(to: place(content: 300))
+        reading.finish("a")
+        #expect(reading.digest == "a")
+        reading.moved(to: place(content: 900))
+        #expect(reading.digest == nil)
+        reading.moved(to: place(content: 900, offset: 600))
+        reading.finish("a")
+        #expect(reading.digest == "a")
     }
 }

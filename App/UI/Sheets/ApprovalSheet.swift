@@ -6,10 +6,7 @@ struct ApprovalSheet: View {
     @Environment(Router.self) private var router
     @Environment(Remote.self) private var remote
     let id: Approval.ID
-    /// The digest whose end was on screen. Allow waits for it to be this one.
-    @State private var read: String?
-    /// All of it is on screen at once, so there is no end to scroll to.
-    @State private var isWhole = false
+    @State private var reading = Reading()
     /// Keeps the page whole while it fades after the PC dropped the request.
     @State private var last: Approval?
 
@@ -24,9 +21,10 @@ struct ApprovalSheet: View {
                             .padding(.horizontal, 24)
                             .padding(.top, 4)
                             .padding(.bottom, 12)
-                    } fits: {
-                        isWhole = $0
+                    } place: {
+                        reading.moved(to: $0)
                     }
+                    .modifier(ReadingToTheEnd(reading: reading, digest: approval.digest))
                 }
             }
         }
@@ -91,13 +89,6 @@ struct ApprovalSheet: View {
                         .padding([.horizontal, .bottom], 16)
                     }
                 }
-            }
-            // The end of the page. It needs a height of its own: an empty one never counts as seen.
-            .overlay(alignment: .bottom) {
-                Color.clear
-                    .frame(height: 2)
-                    .onScrollVisibilityChange(threshold: 0.5) { [digest = approval.digest] isSeen in if isSeen { read = digest } }
-                    .id(approval.digest)
             }
         }
         .padding(.horizontal, 24)
@@ -164,7 +155,61 @@ struct ApprovalSheet: View {
                     }
                 }
             }
-            .disabled(!isSteady || !(isWhole || read == approval.digest) || approval.sending != nil)
+            .disabled(!isSteady || reading.digest != approval.digest || approval.sending != nil)
+            #if DEBUG
+            .accessibilityValue(UserDefaults.standard.string(forKey: "fixture") == nil ? "" : reading.words(isSteady))
+            #endif
+        }
+    }
+}
+
+/// What the person has seen of a request. An object, because the buttons are built inside closures of other
+/// views, where a plain state can be an old copy.
+@MainActor @Observable
+final class Reading {
+    /// The request whose end was on screen. Allow waits for it to be this one.
+    private(set) var digest: String?
+    private(set) var isAtEnd = false
+    @ObservationIgnored private var place: PagePlace?
+    /// How tall the page was when its end was on screen.
+    @ObservationIgnored private var readHeight: CGFloat = 0
+
+    func moved(to new: PagePlace) {
+        place = new
+        if isAtEnd != new.isAtEnd { isAtEnd = new.isAtEnd }
+        if new.isAtEnd {
+            readHeight = new.content
+        } else if digest != nil, new.content > readHeight + 1 {
+            // Larger text or a turned phone moved the end away again.
+            digest = nil
+        }
+    }
+
+    func finish(_ request: String) {
+        if isAtEnd, digest != request { digest = request }
+    }
+
+    /// For the message of a failed UI test.
+    func words(_ isSteady: Bool) -> String {
+        "steady \(isSteady), read \(digest != nil), end \(isAtEnd), place \(place.map { "\($0)" } ?? "none")"
+    }
+}
+
+private struct ReadingToTheEnd: ViewModifier {
+    let reading: Reading
+    let digest: String
+
+    private struct Step: Equatable {
+        let digest: String
+        let isAtEnd: Bool
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: Step(digest: digest, isAtEnd: reading.isAtEnd)) {
+            guard reading.isAtEnd else { return }
+            // A request that just changed is laid out first.
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled { reading.finish(digest) }
         }
     }
 }
