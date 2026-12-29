@@ -164,8 +164,9 @@ struct SecureChannel: Sendable {
             ciphertext: Data(), iv: iv, tag: Data()
         )
         let box = try AES.GCM.seal(plaintext, using: keys.key(for: side), nonce: AES.GCM.Nonce(data: iv), authenticating: frame.associatedData)
-        frame.ciphertext = box.ciphertext
-        frame.tag = box.tag
+        // Copied: CryptoKit may hand out slices, which do not start at 0.
+        frame.ciphertext = Data(box.ciphertext)
+        frame.tag = Data(box.tag)
         lastSent = counter
         return frame
     }
