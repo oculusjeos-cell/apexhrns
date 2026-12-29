@@ -111,7 +111,7 @@ final class ScreenRulesTests: XCTestCase {
             "no once": approval { $0.scopes = [.never] },
             "a gap": approval { $0.fields[0].value = "make" + String(repeating: " ", count: 16) + "test" },
             "a gap in the title": approval { $0.title = "Run" + String(repeating: " ", count: 8) + "a command" },
-            "for the rest of the chat": approval { $0.isLasting = true },
+            "beyond this request": approval { $0.isLasting = true },
             "a warning": approval { $0.warning = "Look twice" },
             "a warning without words": approval { $0.isWarningUnknown = true },
             "from an earlier connection": approval { $0.isCurrent = false },
@@ -149,9 +149,9 @@ final class ScreenRulesTests: XCTestCase {
         XCTAssertFalse(approval.needsUnlock(for: .deny))
     }
 
-    func testTheYesSaysHowFarItReaches() {
+    func testTheYesNamesNoReachOfItsOwn() {
         XCTAssertEqual(approval().allowTitle(.once), "Allow once")
-        XCTAssertEqual(approval { $0.isLasting = true }.allowTitle(.once), "Allow for this chat")
+        XCTAssertEqual(approval { $0.isLasting = true }.allowTitle(.once), "Allow")
         XCTAssertEqual(approval().allowTitle(.always), "Always allow")
     }
 

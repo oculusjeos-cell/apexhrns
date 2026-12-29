@@ -76,9 +76,9 @@ extension Approval {
         return warning.flatMap { $0.isEmpty ? nil : $0 } ?? "Warning"
     }
 
-    /// What the yes is called: how far it reaches.
+    /// What the yes is called. How far a lasting one reaches is only in the PC's own words.
     func allowTitle(_ scope: Scope) -> String {
-        scope == .always ? "Always allow" : isLasting ? "Allow for this chat" : "Allow once"
+        scope == .always ? "Always allow" : isLasting ? "Allow" : "Allow once"
     }
 }
 

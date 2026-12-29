@@ -75,7 +75,7 @@ struct ApprovalSheet: View {
                 }
                 if approval.isLasting {
                     Hairline(leading: 16)
-                    Fact(name: "Lasts", value: "For the rest of this chat")
+                    Fact(name: "Lasts", value: "Beyond this request")
                 }
                 if let app = approval.app {
                     Hairline(leading: 16)
