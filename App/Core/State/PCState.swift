@@ -139,6 +139,8 @@ struct ProviderStatus: Identifiable, Equatable, Codable, Sendable {
     struct Account: Identifiable, Equatable, Codable, Sendable {
         let id: String
         var email: String?
+        /// The name the person gave it on the PC. Older desktops do not send it.
+        var label: String?
         var plan: String?
         var isActive: Bool
     }

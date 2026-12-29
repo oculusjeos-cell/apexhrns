@@ -147,18 +147,25 @@ final class Engine {
                 store.linking = .failed("This iPhone's clock is wrong. Set it automatically in Settings, then scan again.")
             }
         case .linking(let state): store.linking = state
-        case .linked(let isSamePC):
-            if !isSamePC { forgetPC() }
+        case .linked(let isSamePC, let pcName):
+            if !isSamePC {
+                forgetPC()
+            } else if store.link.removal != nil {
+                // It was not removed after all, or it is welcome again: what it had is still here.
+                restore()
+                store.link.phase = .notLinked
+            }
             store.linking = .scanning
             store.link.removal = nil
+            if let pcName { store.link.pcName = pcName }
             if store.link.pcName == nil {
                 // The link screen names the PC. Its name comes with its first messages, if this desktop sends one.
                 store.linking = .linking
             } else {
                 store.link.phase = .connecting
             }
-        case .removed(let refusal):
-            forgetPC()
+        case .removed(let refusal, let isProven):
+            forgetPC(erasing: isProven)
             store.linking = .scanning
             store.link.removal = refusal
         }
@@ -391,7 +398,7 @@ final class Engine {
     // MARK: Keeping
 
     private func restore() {
-        store.link = link.isLinked ? LinkState(phase: .connecting) : .notLinked
+        store.link = link.isLinked ? LinkState(phase: .connecting) : LinkState(phase: .notLinked, removal: link.removal)
         guard link.isLinked, let saved = cache.state() else { return }
         store.link.pcName = saved.pcName
         store.link.apexVersion = saved.apexVersion
@@ -441,7 +448,8 @@ final class Engine {
         try? cache.save(SavedTranscript(id: chat, entries: transcript.entries, plan: transcript.plan, isComplete: transcript.isComplete))
     }
 
-    func forgetPC() {
+    /// Without erasing, the phone's copy stays on disk but nothing of it is shown.
+    func forgetPC(erasing: Bool = true) {
         pending = []
         mirrors = [:]
         openings = [:]
@@ -454,7 +462,7 @@ final class Engine {
         bootID = nil
         mismatch = nil
         isReady = false
-        cache.removeAll()
+        if erasing { cache.removeAll() }
         store.forgetPC()
     }
 }

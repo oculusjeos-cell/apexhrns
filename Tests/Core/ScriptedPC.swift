@@ -27,6 +27,10 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     var rejectsNextProof = false
     /// Sign the grant with a key that is not in the code.
     var isImpostor = false
+    /// Newer desktops tell their name in the grant.
+    var name: String?
+    /// The PC's signed notice, which the relay passes on with a refusal.
+    var removal: JSONValue?
     let clock: @Sendable () -> Int64
 
     init(epoch: Int64 = 7, phone: String = "", clock: @escaping @Sendable () -> Int64 = { Date.now.milliseconds }) {
@@ -49,6 +53,13 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     var connections: Int { lock.withLock { sockets.count } }
     func last(_ type: String) -> JSONValue? { messages.last { $0["t"]?.string == type } }
     func forgetPhone() { lock.withLock { knownPhone = nil } }
+
+    /// What this PC signs when it removes the phone.
+    func removalNotice(at date: Int64, by signer: SoftwareKeys? = nil) throws -> JSONValue {
+        let keyID = String(lock.withLock { phoneID }.dropFirst(3))
+        let signature = try (signer ?? keys).sign(RemovalNotice.signedBytes(keyID: keyID, date: date))
+        return ["phoneKeyId": .string(keyID), "at": .int(date), "signature": .string(signature.base64URL)]
+    }
 
     // MARK: Relay
 
@@ -132,13 +143,14 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
         guard let phoneKey = try? P256.KeyAgreement.PublicKey(x963Representation: requestKey),
               let shared = try? own.sharedSecretFromKeyAgreement(with: phoneKey).withUnsafeBytes({ Data($0) }),
               let proof = try? signer.sign(identity) else { return }
-        let grant: JSONValue = [
+        var grant: [String: JSONValue] = [
             "epoch": .int(id.epoch), "desktopDeviceId": .string(id.desktopDeviceID), "phoneDeviceId": .string(phoneID),
             "desktopExchangePublicKey": .string(signer.exchangePublicKey.base64URL),
             "desktopSigningPublicKey": .string(signer.signingPublicKey.base64URL), "identityProof": .string(proof.base64URL),
         ]
+        if let name { grant[Grant.nameKey] = .string(name) }
         let iv = Data.random(12)
-        guard let sealed = try? Pairing.sealGrant(grant.data, iv: iv, key: Pairing.grantKey(shared: shared, requestID: requestID), requestID: requestID)
+        guard let sealed = try? Pairing.sealGrant(JSONValue.object(grant).data, iv: iv, key: Pairing.grantKey(shared: shared, requestID: requestID), requestID: requestID)
         else { return }
         knownPhone = (signing, exchange)
         plain(.object(head.merging(["t": "pair.grant", "iv": .string(iv.base64URL), "ciphertext": .string(sealed.base64URL)]) { $1 }))
@@ -163,6 +175,7 @@ final class ScriptedPC: SignIn, SocketTransport, @unchecked Sendable {
     private func deny(_ code: String?, _ reason: String) {
         var frame: [String: JSONValue] = ["v": 1, "t": "pair.denied", "clientId": .string(phoneID), "nonce": .string(nonce), "reason": .string(reason)]
         if let code { frame["code"] = .string(code) }
+        if let removal { frame["removal"] = removal }
         plain(.object(frame))
     }
 
@@ -205,10 +218,13 @@ final class ScriptedSocket: Socket, @unchecked Sendable {
 final class MemoryVault: LinkVault, @unchecked Sendable {
     private let lock = NSLock()
     private var link: SavedLink?
+    private var counters: [ChannelCounters] = []
 
     init(_ link: SavedLink? = nil) { self.link = link }
     func load() -> SavedLink? { lock.withLock { link } }
     func save(_ link: SavedLink?) { lock.withLock { self.link = link } }
+    func loadCounters() -> [ChannelCounters] { lock.withLock { counters } }
+    func save(_ counters: [ChannelCounters]) { lock.withLock { self.counters = counters } }
 }
 
 /// A connection for engine tests: no socket, no sealing. It keeps what was sent, in order.
@@ -217,6 +233,7 @@ final class ScriptedLink: PCLink {
     var onEvent: ((LinkEvent) -> Void)?
     var isLinked = true
     var fingerprint: String? = "this-pc"
+    var removal: Refusal?
     private(set) var sent: [JSONValue] = []
     private(set) var connects = 0
     private(set) var disconnects = 0
@@ -231,6 +248,7 @@ final class ScriptedLink: PCLink {
     func link(with code: LinkCode) { codes.append(code) }
     func unlink() {
         isLinked = false
+        removal = nil
         fingerprint = nil
     }
     func rename(pc: String) { pcName = pc }
@@ -268,4 +286,12 @@ func eventually(_ limit: TimeInterval = 10, _ condition: () -> Bool) async -> Bo
         try? await Task.sleep(for: .milliseconds(5))
     }
     return true
+}
+
+/// The desktop has no message for this yet. Keeps the last registration, as the PC would.
+@MainActor
+final class ScriptedPush: PushRegistrar {
+    private(set) var current: PushRegistration?
+    func register(_ registration: PushRegistration) { current = registration }
+    func unregister() { current = nil }
 }

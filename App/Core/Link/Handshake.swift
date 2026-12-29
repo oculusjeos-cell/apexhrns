@@ -7,9 +7,22 @@ struct StoredChannel: Equatable, Codable, Sendable {
     var desktopExchangeKey: Data
 }
 
-/// Where a channel stands. It outlives a socket, so an old frame stays old on the next one.
-struct ChannelCounters: Equatable, Sendable {
-    var id: ChannelID
+/// What the PC's grant told.
+struct Grant: Equatable, Sendable {
+    /// Where the PC puts its name. Provisional: the desktop has not settled it.
+    static let nameKey = "desktopName"
+
+    var channel: StoredChannel
+    /// Checked against the fingerprint in the code.
+    var pcSigningKey: Data?
+    var pcName: String?
+}
+
+/// How far the counters of one set of channel keys got. The same keys come back on the next connection,
+/// and after a new grant too, so this is saved and only ever grows: an old frame stays old.
+struct ChannelCounters: Equatable, Codable, Sendable {
+    /// `ChannelKeys.tag`
+    var tag: String
     var lastSent: Int64
     var lastAccepted: Int64
 }
@@ -20,12 +33,12 @@ struct Handshake {
     enum Effect: Equatable, Sendable {
         case send(String)
         /// Save this: the PC gave the phone a channel.
-        case store(StoredChannel)
+        case store(Grant)
         /// The saved channel is void. A new pairing follows by itself.
         case forgetChannel
         /// Proved. Everything the phone knew about live changes starts over.
         case ready
-        case denied(code: String?, reason: String)
+        case denied(code: String?, reason: String, removal: RemovalNotice? = nil)
         case presence(isOnline: Bool)
         case message(JSONValue)
         case refused(FrameRefusal)
@@ -54,15 +67,17 @@ struct Handshake {
     private var attempt: Attempt?
     private var channel: SecureChannel?
     private(set) var isReady = false
+    /// Of the channel in use.
     private(set) var counters: ChannelCounters?
+    private let known: [ChannelCounters]
 
-    init(id: ChannelID, keys: any DeviceKeys, stored: StoredChannel?, code: LinkCode?, fingerprint: String?, label: String, counters: ChannelCounters? = nil) {
+    init(id: ChannelID, keys: any DeviceKeys, stored: StoredChannel?, code: LinkCode?, fingerprint: String?, label: String, counters: [ChannelCounters] = []) {
         self.id = id
         self.keys = keys
         self.code = code
         self.fingerprint = code?.fingerprint ?? fingerprint
         self.label = label
-        self.counters = counters?.id == id ? counters : nil
+        known = counters
         self.stored = stored?.id == id && code == nil ? stored : nil
     }
 
@@ -166,6 +181,7 @@ struct Handshake {
               let exchangeKey = grant["desktopExchangePublicKey"]?.string.flatMap({ Data(base64URL: $0) }), exchangeKey.count == 65
         else { return [.denied(code: "bad-grant", reason: "The PC's answer could not be read.")] }
 
+        var pcSigningKey: Data?
         if let fingerprint {
             let identity = Pairing.grantIdentityBytes(
                 requestID: requestID, nonce: nonce, requestKey: attempt.key.publicKey.x963Representation,
@@ -176,12 +192,12 @@ struct Handshake {
                   Pairing.fingerprint(signingKey: signingKey, exchangeKey: exchangeKey) == fingerprint,
                   isSigned(identity, by: signingKey, signature: proof)
             else { return [.denied(code: "wrong-pc", reason: "This is not the PC you linked.")] }
+            pcSigningKey = signingKey
         }
         let channel = StoredChannel(id: id, desktopExchangeKey: exchangeKey)
         stored = channel
-        // Counters belong to a channel, and this is a new one.
-        counters = nil
-        return [.store(channel)] + prove()
+        let name = grant[Grant.nameKey]?.string.map { String($0.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return [.store(Grant(channel: channel, pcSigningKey: pcSigningKey, pcName: name?.isEmpty == false ? name : nil))] + prove()
     }
 
     private mutating func prove() -> [Effect] {
@@ -193,18 +209,18 @@ struct Handshake {
 
     private mutating func ready() -> [Effect] {
         guard !isReady, let stored, let shared = try? keys.sharedSecret(with: stored.desktopExchangeKey) else { return [.ignored("pair.ready")] }
-        // Counters go on where they were: they only ever grow within a channel.
-        channel = SecureChannel(
-            id: id, keys: ChannelKeys(shared: shared, id: id),
-            lastSent: counters?.lastSent ?? 0, lastAccepted: counters?.lastAccepted ?? 0
-        )
+        let channelKeys = ChannelKeys(shared: shared, id: id)
+        // Zero only for keys this phone never used before.
+        let last = counters?.tag == channelKeys.tag ? counters : known.first { $0.tag == channelKeys.tag }
+        channel = SecureChannel(id: id, keys: channelKeys, lastSent: last?.lastSent ?? 0, lastAccepted: last?.lastAccepted ?? 0)
+        noteCounters()
         isReady = true
         return [.ready]
     }
 
     private mutating func noteCounters() {
         guard let channel else { return }
-        counters = ChannelCounters(id: id, lastSent: channel.lastSent, lastAccepted: channel.lastAccepted)
+        counters = ChannelCounters(tag: channel.keys.tag, lastSent: channel.lastSent, lastAccepted: channel.lastAccepted)
     }
 
     private mutating func denied(_ frame: JSONValue) -> [Effect] {
@@ -217,6 +233,6 @@ struct Handshake {
             return [.forgetChannel] + request()
         }
         attempt = nil
-        return [.denied(code: code, reason: reason)]
+        return [.denied(code: code, reason: reason, removal: RemovalNotice(frame))]
     }
 }

@@ -241,7 +241,7 @@ extension Engine: AppActions {
             guard store.approvals[index].canAllow, store.approvals[index].scopes.contains(scope) else { return }
             fields["decision"] = "allow"
             fields["digest"] = .string(approval.digest)
-            if scope != .once { fields["scope"] = .string(scope.rawValue) }
+            if scope != .once { fields[ScopeNames.chosen] = .string(ScopeNames.name(of: scope)) }
         } else {
             fields["decision"] = "deny"
             if !approval.digest.isEmpty { fields["digest"] = .string(approval.digest) }

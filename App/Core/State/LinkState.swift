@@ -26,7 +26,8 @@ struct LinkState: Equatable, Sendable {
     var apexVersion: String?
     /// When the PC itself was last heard. The relay answering does not count.
     var lastHeard: Date?
-    /// Set with `.notLinked` when the PC removed this phone, so the scanner can say why it is there.
+    /// Set with `.notLinked` when this phone was removed on the PC, so the scanner can say why it is there.
+    /// It stays after a restart until a code is scanned or `unlink` is called, which erases what is left.
     var removal: Refusal?
 
     static let notLinked = LinkState(phase: .notLinked)

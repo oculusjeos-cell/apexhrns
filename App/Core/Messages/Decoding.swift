@@ -268,7 +268,7 @@ extension Entry {
         self.init(id: id, role: role, date: f.date("ts") ?? Date(timeIntervalSince1970: 0), text: f.string("content") ?? "")
 
         let startedAt = f.date("thinkingStartedAt")
-        let duration = f.double("thinkingMs").map { $0 / 1_000 }
+        let duration = f.span("thinkingMs").map { max(0, $0) }
         let thought = f.string("thinking") ?? ""
         if !thought.isEmpty || duration != nil { thinking = Thinking(text: thought, startedAt: startedAt, duration: duration) }
 
@@ -483,7 +483,8 @@ private extension ApprovalBoard.Item {
             }
             return Approval.Field(name: name, value: text)
         }
-        guard f.isNull("ttlMs") || f.double("ttlMs") != nil else {
+        let left = f.span("ttlMs")
+        guard f.isNull("ttlMs") || left != nil else {
             if !f.has("ttlMs") { f.note("ttlMs") }
             throw Fields.Missing()
         }
@@ -495,16 +496,32 @@ private extension ApprovalBoard.Item {
             id: try f.needID("id"), chatID: f.id("sessionId"), tool: try f.needString("toolName"), title: try f.needString("title"),
             effect: try f.needString("effect"), risk: f.string("risk") == "low" ? .low : .high, fields: fields, isComplete: isComplete,
             desktopOnly: try f.needBool("desktopOnly"), shownInFull: isComplete, digest: try f.needString("digest"),
-            scopes: Approval.Scope.offered(f.strings("scopes") ?? []), app: app, receivedAt: Date(timeIntervalSince1970: 0)
+            scopes: Approval.Scope.offered(f.strings(ScopeNames.offered) ?? []), app: app, receivedAt: Date(timeIntervalSince1970: 0)
         )
-        timeLeft = f.double("ttlMs").map { max(0, $0 / 1_000) }
+        timeLeft = left.map { max(0, $0) }
     }
 }
 
 private extension Approval.Scope {
     /// Once is always there. The wider ones only when the PC offers them by name.
     static func offered(_ names: [String]) -> [Self] {
-        allCases.filter { $0 == .once || names.contains($0.rawValue) }
+        allCases.filter { $0 == .once || names.contains(ScopeNames.name(of: $0)) }
+    }
+}
+
+/// How the wider answers are called on the wire. Provisional: the desktop has not settled its names.
+enum ScopeNames {
+    /// On a waiting request: what may be answered.
+    static let offered = "scopes"
+    /// On the answer: what was chosen. Left out for once.
+    static let chosen = "scope"
+
+    static func name(of scope: Approval.Scope) -> String {
+        switch scope {
+        case .once: "once"
+        case .always: "always"
+        case .never: "never"
+        }
     }
 }
 
@@ -596,7 +613,7 @@ private extension PCUpdate {
 
 private extension UsageWindow {
     init(_ f: Fields) throws {
-        guard let used = f.double("usedPct") else {
+        guard let used = f.double("usedPct", in: 0...1_000) else {
             throw f.bad("usedPct")
         }
         self.init(
@@ -628,7 +645,7 @@ private extension ProviderStatus {
         self.init(
             id: id, label: f.id("label") ?? id, isSignedIn: f.bool("signedIn") ?? false, mode: f.id("mode"), activeEmail: f.id("activeEmail"),
             accounts: f.list("accounts") { account, _ in
-                Account(id: try account.needID("id"), email: account.id("email"), plan: account.id("plan"), isActive: account.bool("active") ?? false)
+                Account(id: try account.needID("id"), email: account.id("email"), label: account.id("label"), plan: account.id("plan"), isActive: account.bool("active") ?? false)
             } ?? []
         )
     }

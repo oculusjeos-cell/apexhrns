@@ -92,7 +92,7 @@ struct LinkCode: Equatable, Sendable {
               relay.user() == nil, relay.password() == nil, relay.query() == nil, relay.fragment() == nil,
               let bridgeID = values["b"], bridgeID.utf8.count == 64, bridgeID == bridgeID.lowercased(), Data(hex: bridgeID) != nil,
               let secret = values["s"].flatMap({ Data(base64URL: $0) }), secret.count == 32,
-              let seconds = values["e"].flatMap(Int64.init), seconds > 0,
+              let seconds = values["e"].flatMap(Int64.init), (1...32_503_680_000).contains(seconds),
               let fingerprint = values["f"], Data(base64URL: fingerprint)?.count == 32
         else { throw .notAnApexCode }
         self.relay = relay

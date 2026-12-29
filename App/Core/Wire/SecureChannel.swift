@@ -27,10 +27,14 @@ struct ChannelID: Equatable, Codable, Sendable {
 struct ChannelKeys: Sendable {
     let phoneToPC: SymmetricKey
     let pcToPhone: SymmetricKey
+    /// Names exactly these keys without giving them away. Counters are saved under it.
+    let tag: String
 
-    /// `shared` is the 32-byte x coordinate of the two exchange keys.
+    /// `shared` is the 32-byte x coordinate of the two exchange keys. Everything the keys depend on
+    /// goes through `secret`. Provisional: a fresh value from each side is about to join it.
     init(shared: Data, id: ChannelID) {
         let secret = Self.secret(shared: shared, id: id)
+        tag = Data(HMAC<SHA256>.authenticationCode(for: Data("counters".utf8), using: SymmetricKey(data: secret))).hex
         func key(_ side: Side) -> SymmetricKey {
             HKDF<SHA256>.deriveKey(
                 inputKeyMaterial: SymmetricKey(data: secret), salt: Data("epoch:\(id.epoch)".utf8),
@@ -130,7 +134,7 @@ struct SecureChannel: Sendable {
 
     let id: ChannelID
     let side: Side
-    private let keys: ChannelKeys
+    let keys: ChannelKeys
     private(set) var lastSent: Int64
     private(set) var lastAccepted: Int64
 

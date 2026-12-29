@@ -16,9 +16,10 @@ enum LinkEvent: Sendable {
     case clockWrong(TimeInterval)
     case noNetwork
     /// The first link worked. Another PC's chats must not stay under it.
-    case linked(isSamePC: Bool)
-    /// The PC removed this phone. The link and its keys are already gone.
-    case removed(Refusal)
+    case linked(isSamePC: Bool, pcName: String? = nil)
+    /// Removed on the PC. Proven means the PC signed it: the link and its keys are gone. Otherwise only the
+    /// relay says so, and everything is kept in case it is not true.
+    case removed(Refusal, isProven: Bool)
     case linking(LinkingState)
     case notLinked
 }
@@ -30,6 +31,8 @@ protocol PCLink: AnyObject {
     var isLinked: Bool { get }
     /// The linked PC's identity, to compare with a scanned code.
     var fingerprint: String? { get }
+    /// Why there is no link, when an earlier one was removed without proof.
+    var removal: Refusal? { get }
     func connect()
     func disconnect()
     /// Drops the socket and starts over at once.
@@ -65,7 +68,7 @@ final class SocketLink: PCLink {
     private var saved: SavedLink?
     private var run: Task<Void, Never>?
     private var session: LinkSession?
-    private var lastSession: LinkSession?
+    private let book: CounterBook
     private var outbox: AsyncStream<JSONValue>.Continuation?
 
     init(
@@ -79,18 +82,23 @@ final class SocketLink: PCLink {
         self.timing = timing
         self.now = now
         saved = try? vault.load()
+        book = CounterBook(vault: vault)
     }
 
-    var isLinked: Bool { saved != nil }
-    var fingerprint: String? { saved?.fingerprint }
+    /// The saved link, unless this phone was told it was removed.
+    private var usable: SavedLink? { saved.flatMap { $0.removal == nil ? $0 : nil } }
+
+    var isLinked: Bool { usable != nil }
+    var fingerprint: String? { usable?.fingerprint }
+    var removal: Refusal? { saved?.removal.map { Refusal(code: .unlinked, text: $0) } }
 
     func connect() {
         guard run == nil else { return }
-        guard let saved else {
+        guard let usable else {
             onEvent?(.notLinked)
             return
         }
-        start(saved, code: nil)
+        start(usable, code: nil)
     }
 
     func disconnect() {
@@ -124,8 +132,7 @@ final class SocketLink: PCLink {
 
     func unlink() {
         disconnect()
-        saved = nil
-        try? vault.save(nil)
+        erase()
         onEvent?(.notLinked)
     }
 
@@ -136,6 +143,12 @@ final class SocketLink: PCLink {
     }
 
     var pcName: String? { saved?.pcName }
+
+    private func erase() {
+        saved = nil
+        try? vault.save(nil as SavedLink?)
+        book.clear()
+    }
 
     // MARK: One connection after another
 
@@ -173,15 +186,14 @@ final class SocketLink: PCLink {
                 let socket = try await transport.open(ticket, at: link.relay)
                 let machine = Handshake(
                     id: ticket.channel, keys: keys, stored: link.channel, code: code, fingerprint: link.fingerprint, label: label,
-                    counters: await lastSession?.counters
+                    counters: book.all
                 )
-                let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, now: now)
+                let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, book: book, now: now)
                 guard !Task.isCancelled else {
                     await session.close()
                     return
                 }
                 self.session = session
-                lastSession = session
                 let (messages, outbox) = AsyncStream.makeStream(of: JSONValue.self)
                 self.outbox = outbox
                 let sender = Task { for await message in messages { await session.send(message) } }
@@ -191,8 +203,10 @@ final class SocketLink: PCLink {
                     guard !Task.isCancelled else { return }
                     switch event {
                     case .link(let event): onEvent?(event)
-                    case .store(let channel):
-                        link.channel = channel
+                    case .store(let grant):
+                        link.channel = grant.channel
+                        link.pcSigningKey = grant.pcSigningKey ?? link.pcSigningKey
+                        link.pcName = grant.pcName ?? link.pcName
                         // A first link is saved only once the PC took the proof.
                         if code == nil { keep(link) }
                     case .forgetChannel:
@@ -203,9 +217,10 @@ final class SocketLink: PCLink {
                         if code != nil {
                             code = nil
                             let isSamePC = saved?.fingerprint == link.fingerprint
-                            if isSamePC { link.pcName = saved?.pcName }
+                            if isSamePC { link.pcName = link.pcName ?? saved?.pcName }
+                            link.linkedAt = now().milliseconds + ticket.clockOffset
                             keep(link)
-                            onEvent?(.linked(isSamePC: isSamePC))
+                            onEvent?(.linked(isSamePC: isSamePC, pcName: link.pcName))
                         }
                         onEvent?(.ready)
                     case .denied(let denial):
@@ -236,11 +251,17 @@ final class SocketLink: PCLink {
         if wasLinking, isLinked { connect() }
     }
 
-    /// The PC does not want this phone any more: its keys are of no use, so they go too.
-    private func remove(_ reason: String) {
-        saved = nil
-        try? vault.save(nil)
-        onEvent?(.removed(Refusal(code: .unlinked, text: reason)))
+    /// Only the PC's own signature destroys anything. The relay's word stops the reconnecting, no more.
+    private func remove(_ denial: LinkSession.Denial) {
+        guard var link = saved else { return }
+        let isProven = (try? link.keys.open().keyID).map { denial.removal?.isProof(for: $0, of: link) == true } ?? false
+        if isProven {
+            erase()
+        } else {
+            link.removal = denial.reason
+            keep(link)
+        }
+        onEvent?(.removed(Refusal(code: .unlinked, text: denial.reason), isProven: isProven))
     }
 
     /// True when trying again by itself is no use.
@@ -251,13 +272,13 @@ final class SocketLink: PCLink {
             return false
         case "clock":
             let phone = now().milliseconds
-            onEvent?(.clockWrong(Double(phone - (problem.now ?? phone)) / 1_000))
+            onEvent?(.clockWrong((Double(phone) - Double(problem.now ?? phone)) / 1_000))
             return false
         case "link-expired", "link-used":
             onEvent?(.linking(.expired))
             return true
         case "unlinked":
-            return report(LinkSession.Denial(code: "unlinked", reason: problem.text), isLinking: isLinking)
+            return report(LinkSession.Denial(code: "unlinked", reason: problem.text, removal: problem.removal), isLinking: isLinking)
         case "desktop-offline" where !isLinking, "rate-limited" where !isLinking:
             onEvent?(.lost)
             return false
@@ -287,7 +308,7 @@ final class SocketLink: PCLink {
                 return true
             }
             if denial.code == "unlinked" {
-                remove(denial.reason)
+                remove(denial)
                 return true
             }
             onEvent?(.denied(Refusal(code: .other(denial.code), text: denial.reason)))
@@ -301,11 +322,12 @@ actor LinkSession {
     struct Denial: Equatable, Sendable {
         var code: String?
         var reason: String
+        var removal: RemovalNotice?
     }
 
     enum Event: Sendable {
         case link(LinkEvent)
-        case store(StoredChannel)
+        case store(Grant)
         case forgetChannel
         case ready
         case denied(Denial)
@@ -315,15 +337,18 @@ actor LinkSession {
     private var machine: Handshake
     private let offset: Int64
     private let timing: LinkTiming
+    private let book: CounterBook
     private let now: @Sendable () -> Date
     private var lastFrame: Date
     private var waitingSince: Date?
+    private var isSavingSoon = false
 
-    init(socket: any Socket, machine: Handshake, offset: Int64, timing: LinkTiming, now: @escaping @Sendable () -> Date) {
+    init(socket: any Socket, machine: Handshake, offset: Int64, timing: LinkTiming, book: CounterBook, now: @escaping @Sendable () -> Date) {
         self.socket = socket
         self.machine = machine
         self.offset = offset
         self.timing = timing
+        self.book = book
         self.now = now
         lastFrame = now()
         waitingSince = now()
@@ -331,15 +356,30 @@ actor LinkSession {
 
     private var relayNow: Int64 { now().milliseconds + offset }
 
-    var counters: ChannelCounters? { machine.counters }
+    /// Streaming brings many frames a second, so the counters are saved once a second and at the end.
+    private func keepCounters() {
+        guard let counters = machine.counters else { return }
+        book.note(counters)
+        guard !isSavingSoon else { return }
+        isSavingSoon = true
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            isSavingSoon = false
+            book.flush()
+        }
+    }
 
     /// Dropped when not proved: the engine sends again what matters after the next `ready`.
     func send(_ message: JSONValue) {
         guard let text = machine.seal(message, now: relayNow) else { return }
         socket.send(text)
+        keepCounters()
     }
 
-    func close() { socket.close() }
+    func close() {
+        socket.close()
+        book.flush()
+    }
 
     /// Ends when the socket does.
     func events() -> AsyncStream<Event> {
@@ -348,6 +388,7 @@ actor LinkSession {
             while let text = try? await socket.receive() {
                 for event in handle(text) { continuation.yield(event) }
             }
+            book.flush()
             continuation.finish()
         }
         let pinger = Task {
@@ -372,20 +413,21 @@ actor LinkSession {
 
     private func handle(_ text: String) -> [Event] {
         lastFrame = now()
+        defer { keepCounters() }
         return machine.receive(text, now: relayNow).compactMap { effect -> Event? in
             switch effect {
             case .send(let text):
                 waitingSince = now()
                 socket.send(text)
                 return nil
-            case .store(let channel): return .store(channel)
+            case .store(let grant): return .store(grant)
             case .forgetChannel: return .forgetChannel
             case .ready:
                 waitingSince = nil
                 return .ready
-            case .denied(let code, let reason):
+            case .denied(let code, let reason, let removal):
                 waitingSince = nil
-                return .denied(Denial(code: code, reason: reason))
+                return .denied(Denial(code: code, reason: reason, removal: removal))
             case .presence(let isOnline):
                 // Nobody can answer the pairing while the PC is away.
                 if !isOnline { waitingSince = nil }

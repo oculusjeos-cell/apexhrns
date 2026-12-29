@@ -15,9 +15,8 @@ final class AppCore {
     /// Reads the saved link and the last known state at once. Nothing connects before `actions.didBecomeActive()`.
     /// Without a link the store is empty and `store.link.phase` is `.notLinked`.
     static func live() -> AppCore {
-        let paths = RelayPaths()
         let link = SocketLink(
-            signIn: DeviceSignIn(relay: URLSessionRelay(paths: paths)), transport: URLSessionTransport(paths: paths),
+            signIn: DeviceSignIn(relay: URLSessionRelay()), transport: URLSessionTransport(),
             vault: KeychainVault(), label: UIDevice.current.name
         )
         let store = AppStore()

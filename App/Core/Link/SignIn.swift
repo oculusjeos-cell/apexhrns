@@ -16,10 +16,11 @@ struct RelayProblem: Error, Equatable, Sendable {
     var text: String = ""
     /// The relay's clock, when it says the phone's is off.
     var now: Int64?
+    /// Comes with `unlinked` when the PC itself said so.
+    var removal: RemovalNotice?
 
     static let network = RelayProblem(code: "network")
     static let badReply = RelayProblem(code: "bad-reply")
-    static let notConfigured = RelayProblem(code: "not-configured", text: "This build cannot reach a relay.")
 }
 
 /// Lets a phone in for one socket.
@@ -73,9 +74,14 @@ struct DeviceSignIn: SignIn {
         do { reply = try await relay.call(call, body, at: url) } catch let problem as RelayProblem { throw problem } catch { throw RelayProblem.network }
         guard reply["ok"]?.bool == true else {
             guard let code = reply["code"]?.string else { throw RelayProblem.badReply }
-            throw RelayProblem(code: code, text: reply["error"]?.string ?? "", now: reply["now"]?.int)
+            throw RelayProblem(code: code, text: reply["error"]?.string ?? "", now: Self.relayTime(reply["now"]), removal: RemovalNotice(reply))
         }
         return reply
+    }
+
+    /// The relay is not trusted: a time outside the years 2020 to 2100 is none, so no sum with it can overflow.
+    static func relayTime(_ value: JSONValue?) -> Int64? {
+        value?.int.flatMap { (1_577_836_800_000...4_102_444_800_000).contains($0) ? $0 : nil }
     }
 
     static func read(_ reply: JSONValue, clientID: String, sentAt: Int64, receivedAt: Int64) throws -> Ticket {
@@ -83,7 +89,7 @@ struct DeviceSignIn: SignIn {
               let epoch = reply["epoch"]?.int, (1...4_294_967_295).contains(epoch),
               let desktop = reply["desktopDeviceId"]?.string, desktop.wholeMatch(of: #/[A-Za-z0-9._\-]{8,128}/#) != nil,
               reply["phoneDeviceId"]?.string == clientID,
-              let relayNow = reply["now"]?.int ?? reply["expiresAt"]?.int.map({ $0 - 30_000 })
+              let relayNow = reply["now"] == nil ? relayTime(reply["expiresAt"]).map({ $0 - 30_000 }) : relayTime(reply["now"])
         else { throw RelayProblem.badReply }
         let offset = clockOffset(relayNow: relayNow, sentAt: sentAt, receivedAt: receivedAt)
         guard abs(offset) <= maxOffset else { throw RelayProblem(code: "clock", now: relayNow) }
@@ -99,43 +105,34 @@ struct DeviceSignIn: SignIn {
     }
 }
 
-/// Where each relay call goes. Not written here: this repository is public.
-struct RelayPaths: Sendable {
-    var calls: [RelayCall: String]
-    var socket: String
-    var socketTicketItem: String
+/// Where each relay call goes, below the address in the code. The address itself is never written here.
+enum RelayPaths {
+    static let socket = "client"
+    static let socketTicketItem = "ticket"
 
-    /// From the `RelayPaths` dictionary of an Info.plist, filled when the app is built. Without it
-    /// every link attempt says so.
-    init(bundle: Bundle = .main) {
-        let values = bundle.object(forInfoDictionaryKey: "RelayPaths") as? [String: String] ?? [:]
-        self.init(
-            calls: Dictionary(uniqueKeysWithValues: values.compactMap { name, path in RelayCall(rawValue: name).map { ($0, path) } }),
-            socket: values["socket"] ?? "", socketTicketItem: values["socketTicketItem"] ?? ""
-        )
-    }
-
-    init(calls: [RelayCall: String], socket: String, socketTicketItem: String) {
-        self.calls = calls
-        self.socket = socket
-        self.socketTicketItem = socketTicketItem
-    }
+    static func path(of call: RelayCall) -> String { "device/\(call.rawValue)" }
 }
 
 /// The real calls, over HTTPS.
 struct URLSessionRelay: RelayCalls {
-    let paths: RelayPaths
+    static let maxReply = 1_048_576
+
     var session: URLSession = .shared
 
     func call(_ call: RelayCall, _ body: JSONValue, at relay: URL) async throws -> JSONValue {
-        guard let path = paths.calls[call] else { throw RelayProblem.notConfigured }
-        var request = URLRequest(url: relay.appending(path: path), timeoutInterval: 15)
+        var request = URLRequest(url: relay.appending(path: RelayPaths.path(of: call)), timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body.data
-        let data: Data
-        do { data = try await session.data(for: request).0 } catch { throw RelayProblem.network }
-        guard data.count <= 1_048_576, let reply = try? JSONValue(parsing: data) else { throw RelayProblem.badReply }
+        // Read piece by piece: an endless reply must not fill the phone's memory.
+        var data = Data()
+        do {
+            for try await byte in try await session.bytes(for: request).0 {
+                data.append(byte)
+                guard data.count <= Self.maxReply else { throw RelayProblem.badReply }
+            }
+        } catch let problem as RelayProblem { throw problem } catch { throw RelayProblem.network }
+        guard let reply = try? JSONValue(parsing: data) else { throw RelayProblem.badReply }
         return reply
     }
 }

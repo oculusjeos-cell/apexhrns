@@ -20,13 +20,12 @@ protocol SocketTransport: Sendable {
 }
 
 struct URLSessionTransport: SocketTransport {
-    let paths: RelayPaths
     var session: URLSession = .shared
 
     func open(_ ticket: Ticket, at relay: URL) async throws -> any Socket {
-        var parts = URLComponents(url: relay.appending(path: paths.socket), resolvingAgainstBaseURL: false)
+        var parts = URLComponents(url: relay.appending(path: RelayPaths.socket), resolvingAgainstBaseURL: false)
         parts?.scheme = "wss"
-        parts?.queryItems = [URLQueryItem(name: paths.socketTicketItem, value: ticket.value)]
+        parts?.queryItems = [URLQueryItem(name: RelayPaths.socketTicketItem, value: ticket.value)]
         guard let url = parts?.url else { throw RelayProblem.badReply }
         let task = session.webSocketTask(with: url)
         // The default of 1 MiB would end the connection on a long chat.

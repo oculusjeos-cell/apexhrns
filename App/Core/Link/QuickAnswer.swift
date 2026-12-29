@@ -22,7 +22,7 @@ struct QuickAnswer: Sendable {
 
     /// Never offer the wider scopes here: they need the whole input on screen.
     func answer(_ approval: Approval.ID, allow: Bool, digest: String) async -> Result {
-        guard let link = try? vault.load(), let channel = link.channel, let keys = try? link.keys.open() else { return .notLinked }
+        guard let link = try? vault.load(), link.removal == nil, let channel = link.channel, let keys = try? link.keys.open() else { return .notLinked }
         let payload: JSONValue = [
             "type": "approval.answer", "approvalId": .string(approval), "decision": .string(allow ? "allow" : "deny"), "digest": .string(digest),
         ]

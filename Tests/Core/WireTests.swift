@@ -85,6 +85,8 @@ struct SealedFrameTests {
         keys = ChannelKeys(shared: try vectors.vector("4_channel").hex("sharedXHex"), id: id)
     }
 
+    /// The derivation is provisional: the desktop is adding a fresh value from each side to it. The
+    /// shared secrets themselves stay.
     @Test(arguments: ["4_channel", "6_shared_secret_with_leading_zero"])
     func channelKeys(_ name: String) throws {
         let vector = try vectors.vector(name)
