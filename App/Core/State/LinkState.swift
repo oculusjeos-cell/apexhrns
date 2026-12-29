@@ -33,6 +33,8 @@ struct LinkState: Equatable, Sendable {
     /// The identity of the PC whose link this phone keeps, also one it was removed from without proof.
     /// Compare it with `LinkCode.fingerprint` of a scanned or opened code. Nil means no PC at all.
     var fingerprint: String?
+    /// The same as `LinkCode.shortCode`, for the linked PC.
+    var shortCode: String? { fingerprint.flatMap(Pairing.shortCode(of:)) }
 
     static let notLinked = LinkState(phase: .notLinked)
     var isLive: Bool { phase == .live }

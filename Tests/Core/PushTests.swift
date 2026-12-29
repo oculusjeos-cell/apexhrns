@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import UserNotifications
 @testable import ApexHRNS
 
 final class MemoryNotifyVault: NotifyVault, @unchecked Sendable {
@@ -218,7 +219,9 @@ struct AlertTextTests {
         #expect(alert.subtitle == "storefront \u{b7} low risk \u{b7} until 9:42")
         #expect(alert.body == "npm test")
         #expect(alert.category == .full)
-        let info = alert.userInfo
+        #expect(alert.info["highRisk"] == false)
+        #expect(alert.info["app"] == false)
+        let info = VerifiedAlert.userInfo(alert.info, alert.category, key: Data(repeating: 1, count: 32))
         #expect(info["approvalId"] as? String == "p1")
         #expect(info["digest"] as? String == "d1")
         #expect(info["chatId"] as? String == "c1")
@@ -263,17 +266,55 @@ struct AlertTextTests {
         #expect(alert.title == "Which one?")
         #expect(alert.body == "Pick a color")
         #expect(alert.info == ["questionId": "q1", "chatId": "c1", "title": "Which one?", "shownInFull": false])
-        func info(_ more: [String: JSONValue]) throws -> [String: JSONValue]? {
-            try text("question", content.merging(more) { $1 }, collapse: AlertID.question("q1"))?.info
-        }
-        let whole = try info(["shownInFull": true, "digest": "d", "optionMarks": []])
-        #expect(whole?["digest"] == "d")
-        #expect(whole?["shownInFull"] == true)
-        for more in [["shownInFull": true], ["digest": "d"], ["shownInFull": true, "digest": "d", "kind": "form"]] as [[String: JSONValue]] {
-            let cut = try info(more)
-            #expect(cut?["shownInFull"] == false)
-            #expect(cut?["digest"] == nil)
-        }
+    }
+
+    private static let wholeQuestion: [String: JSONValue] = [
+        "askId": "q1", "kind": "choice", "title": "Which one?", "message": "Pick a color", "options": ["Red", "Blue"], "optionMarks": [.null, .null],
+        "sessionId": "c1", "digest": "d1", "shownInFull": true,
+    ]
+
+    private func question(_ changes: [String: JSONValue?] = [:]) throws -> AlertText {
+        var content = Self.wholeQuestion
+        for (name, value) in changes { content[name] = value }
+        return try #require(try text("question", content, collapse: AlertID.question("q1")))
+    }
+
+    @Test func aWholeQuestionShowsItsOptions() throws {
+        let alert = try question()
+        #expect(alert.body == "Pick a color\n\u{2022} Red\n\u{2022} Blue")
+        #expect(alert.info["shownInFull"] == true)
+        #expect(alert.info["digest"] == "d1")
+        let confirm = try question(["kind": "confirm", "options": nil, "optionMarks": nil, "confirmLabel": "Migrate"])
+        #expect(confirm.body == "Pick a color\n\u{2022} Migrate")
+        #expect(confirm.info["shownInFull"] == true)
+        #expect(try question(["kind": "ask", "options": [], "optionMarks": nil, "message": "One\nTwo"]).info["shownInFull"] == true)
+    }
+
+    /// Each of these alone means that not all of it was read.
+    @Test(arguments: [
+        ["shownInFull": false], ["shownInFull": "true"], ["shownInFull": nil], ["digest": nil], ["digest": ""], ["message": nil], ["message": ""],
+        ["message": "100%"], ["message": "Pick %\u{301}s"], ["message": "Pick\u{200b}"], ["message": .string(String(repeating: "a", count: 1_001))],
+        ["message": "Pick\n\u{2022} Green"], ["title": "Use 100%"], ["title": 5], ["title": .string(String(repeating: "a", count: 81))], ["title": "A\u{3164}"],
+        ["options": ["Red", "Bl\u{202e}ue"]], ["options": ["Red", ""]], ["options": ["Red", 1]], ["options": ["Red", "50%"]], ["options": ["Red", "Blue\nGreen"]],
+        ["options": []], ["options": nil], ["options": "Red"], ["options": .array(Array(repeating: "Red", count: 40)), "optionMarks": nil],
+        ["optionMarks": [.null, ["loosens": true]]], ["optionMarks": [.null, ["rank": 0]]], ["optionMarks": [.null]], ["optionMarks": []], ["optionMarks": false],
+        ["kind": "form"], ["kind": "diff"], ["kind": "sketch"], ["kind": nil], ["kind": "confirm"], ["kind": "ask"],
+        ["kind": "confirm", "options": nil, "optionMarks": nil, "confirmLabel": "All of it, 100%"],
+    ] as [[String: JSONValue?]])
+    func anyDoubtMakesAQuestionLessThanWhole(changes: [String: JSONValue?]) throws {
+        let alert = try question(changes)
+        #expect(alert.category == .question)
+        #expect(alert.info["shownInFull"] == false)
+        #expect(alert.info["digest"] == nil)
+    }
+
+    /// One rule for both: what may not be allowed at a glance may not be answered at a glance.
+    @Test(arguments: ["npm test", "a\nb", "100%", "%\u{301}", "\u{202e}x", "\u{3164}", "a\u{301}\u{301}\u{301}", String(repeating: "a", count: 500), String(repeating: "a", count: 501), String(repeating: "\n", count: 10)])
+    func requestsAndQuestionsAreWholeByTheSameRule(shown: String) throws {
+        let expected = AlertText.isWhole(title: "Run a command", shown: shown, parts: [shown])
+        #expect(try approval(["fields": [["name": "command", "value": .string(shown)]]]).info["shownInFull"] == .bool(expected))
+        let asked = try question(["kind": "ask", "options": nil, "optionMarks": nil, "title": "Run a command", "message": .string(shown)])
+        #expect(asked.info["shownInFull"] == .bool(expected))
     }
 
     @Test func theRestHasNoButtons() throws {
@@ -317,6 +358,109 @@ struct AlertTextTests {
         #expect("plain".escapingPercent == "plain")
         // Compared by code point, as `==` on texts would also take another spelling.
         #expect(Array("%\u{301}s".escapingPercent.unicodeScalars) == Array("%%\u{301}s".unicodeScalars))
+    }
+
+    // MARK: What the extension hands on, and what the app takes from it
+
+    private func incoming(_ apex: JSONValue?) throws -> UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = "Apex"
+        content.body = "Something needs you"
+        content.categoryIdentifier = "APPROVAL_FULL"
+        content.userInfo = [
+            "approvalId": "forged", "digest": "forged", "chatId": "forged", "questionId": "forged", "title": "Forged", "deadline": 4e9,
+            "shownInFull": true, "highRisk": false, "app": false, "proof": "forged",
+        ]
+        if let apex { content.userInfo["apex"] = try JSONSerialization.jsonObject(with: apex.data) }
+        return content
+    }
+
+    @Test func aSendersOwnKeysAndButtonsAreTakenOff() throws {
+        let vault = MemoryNotifyVault(setup)
+        let unreadable = try seal("approval", Self.whole, collapse: AlertID.approval("p1"), with: Data(repeating: 1, count: 32))
+        for apex in [nil, "x", unreadable] as [JSONValue?] {
+            #expect(AlertDelivery.opened(try incoming(apex == "x" ? ["v": 1] : apex), vault: vault) == nil)
+        }
+        let plain = AlertDelivery.stripped(try incoming(unreadable))
+        #expect(plain.userInfo.isEmpty)
+        #expect(plain.categoryIdentifier.isEmpty)
+        #expect(plain.body == "Something needs you")
+        // And when the extension never ran, the app takes nothing from it.
+        let raw = try incoming(unreadable)
+        #expect(VerifiedAlert(userInfo: raw.userInfo, categoryIdentifier: raw.categoryIdentifier, vault: vault) == nil)
+    }
+
+    private func delivered(_ changes: [String: JSONValue] = [:], vault: MemoryNotifyVault) throws -> UNNotificationContent {
+        let sealed = try seal("approval", Self.whole.merging(changes) { $1 }, collapse: AlertID.approval("p1"))
+        return try #require(AlertDelivery.opened(try incoming(sealed), vault: vault))
+    }
+
+    @Test func whatTheExtensionWroteIsKnownAgain() throws {
+        let vault = MemoryNotifyVault(setup), content = try delivered(vault: vault)
+        #expect(content.body == "npm test")
+        let alert = try #require(VerifiedAlert(userInfo: content.userInfo, categoryIdentifier: content.categoryIdentifier, vault: vault))
+        #expect(alert.category == .full)
+        #expect(alert.approvalID == "p1")
+        #expect(alert.digest == "d1")
+        #expect(alert.chatID == "c1")
+        #expect(alert.questionID == nil)
+        #expect(alert.title == "Run a command")
+        #expect(alert.deadline == Date(timeIntervalSince1970: 1_800_000_300))
+        #expect(alert.shownInFull && !alert.isHighRisk && !alert.involvesApp && alert.canAllow)
+
+        let risky = try delivered(["risk": "high", "app": ["id": "mail"]], vault: vault)
+        let limited = try #require(VerifiedAlert(userInfo: risky.userInfo, categoryIdentifier: risky.categoryIdentifier, vault: vault))
+        #expect(limited.category == .limited)
+        #expect(limited.isHighRisk && limited.involvesApp && !limited.canAllow)
+    }
+
+    @Test func anyChangeAfterwardsIsNoticed() throws {
+        let vault = MemoryNotifyVault(setup), content = try delivered(vault: vault)
+        for (name, value) in [
+            ("approvalId", "p2"), ("digest", "d2"), ("chatId", "c2"), ("questionId", "q"), ("title", "Harmless"), ("deadline", 4e9), ("deadline", Double.nan),
+            ("shownInFull", false), ("shownInFull", "yes"), ("highRisk", true), ("app", true), ("closed", true), ("proof", ""), ("proof", "AAAA"),
+        ] as [(String, Any)] {
+            var info = content.userInfo
+            info[name] = value
+            #expect(VerifiedAlert(userInfo: info, categoryIdentifier: content.categoryIdentifier, vault: vault) == nil, "\(name)")
+        }
+        for name in content.userInfo.keys {
+            var info = content.userInfo
+            info[name] = nil
+            #expect(VerifiedAlert(userInfo: info, categoryIdentifier: content.categoryIdentifier, vault: vault) == nil, "\(name)")
+        }
+        for category in ["", "APPROVAL_LIMITED", "QUESTION", "OTHER"] {
+            #expect(VerifiedAlert(userInfo: content.userInfo, categoryIdentifier: category, vault: vault) == nil)
+        }
+        var other = NotifySetup()
+        _ = other.currentKey(now: .now)
+        #expect(VerifiedAlert(userInfo: content.userInfo, categoryIdentifier: "APPROVAL_FULL", vault: MemoryNotifyVault(other)) == nil)
+    }
+
+    @Test func withoutTheKeyThereAreNoButtons() throws {
+        // As written by a version that had no such key.
+        var fields = try JSONValue(parsing: JSONEncoder().encode(setup)).object ?? [:]
+        #expect(fields.removeValue(forKey: "proofKey") != nil)
+        let vault = MemoryNotifyVault(try JSONDecoder().decode(NotifySetup.self, from: JSONValue.object(fields).data))
+        #expect(vault.content?.proofKey == nil)
+        let content = try delivered(vault: vault)
+        #expect(content.body == "npm test")
+        #expect(content.categoryIdentifier.isEmpty)
+        #expect(content.userInfo.isEmpty)
+        var renewed = try #require(vault.content)
+        _ = renewed.currentKey(now: .now)
+        #expect(renewed.proofKey?.count == 32)
+        renewed.forgetKeys()
+        #expect(renewed.proofKey == nil)
+    }
+
+    @Test func anAlertInItsPlaceNeverAllows() throws {
+        let vault = MemoryNotifyVault(setup), content = try delivered(vault: vault)
+        let alert = try #require(VerifiedAlert(userInfo: content.userInfo, categoryIdentifier: content.categoryIdentifier, vault: vault))
+        #expect(alert.userInfo(for: .full, vault: vault).isEmpty)
+        let next = try #require(VerifiedAlert(userInfo: alert.userInfo(for: .limited, vault: vault), categoryIdentifier: "APPROVAL_LIMITED", vault: vault))
+        #expect(next.approvalID == "p1")
+        #expect(!next.canAllow)
     }
 
     @Test func whatDoesNotOpenSaysNothing() throws {

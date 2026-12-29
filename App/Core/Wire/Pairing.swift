@@ -51,6 +51,9 @@ enum Pairing {
         (Data("apex/desktop-identity/v1\0".utf8) + signingKey + exchangeKey).sha256.base64URL
     }
 
+    /// The short code the PC shows beside its QR, to compare by eye. Nil until the desktop has settled how it is made.
+    static func shortCode(of fingerprint: String) -> String? { nil }
+
     static func deviceTicketBytes(bridgeID: String, keyID: String, clientID: String, challenge: String) -> Data {
         JSONValue.array(["apex/device-ticket/v1", .string(bridgeID), .string(keyID), .string(clientID), "client", .string(challenge)]).data
     }
@@ -76,6 +79,7 @@ struct LinkCode: Equatable, Sendable {
     var expiresAt: Date
     /// Ties the PC that answers to the PC that showed the code.
     var fingerprint: String
+    var shortCode: String? { Pairing.shortCode(of: fingerprint) }
     /// Only to show: nothing proves it.
     var pcName: String?
 

@@ -15,6 +15,8 @@ struct NotifySetup: Codable, Equatable, Sendable {
     var installID = UUID().uuidString.lowercased()
     /// The one in use last. The one before it still opens what is on its way.
     private(set) var keys: [Key] = []
+    /// With it the extension marks what it wrote, so the app knows it again. It never leaves the phone.
+    private(set) var proofKey: Data?
     var alertToken: Data?
     var startToken: Data?
 
@@ -24,13 +26,18 @@ struct NotifySetup: Codable, Equatable, Sendable {
 
     /// The key to give the PC: made here, new after a day. Save this before it leaves, so nothing can arrive that does not open.
     mutating func currentKey(now: Date) -> Key {
+        if proofKey == nil { proofKey = .random(32) }
         if let last = keys.last, abs(now.timeIntervalSince(last.madeAt)) < Self.keyLife { return last }
         let key = Key(id: UUID().uuidString.lowercased(), bytes: .random(32), madeAt: now)
         keys = keys.suffix(1) + [key]
         return key
     }
 
-    mutating func forgetKeys() { keys = [] }
+    /// Alerts that are still on the lock screen from that PC lose their buttons' meaning too.
+    mutating func forgetKeys() {
+        keys = []
+        proofKey = nil
+    }
 }
 
 protocol NotifyVault: Sendable {
