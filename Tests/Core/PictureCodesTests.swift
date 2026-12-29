@@ -1,7 +1,6 @@
 import CoreImage
 import Testing
 import UIKit
-import Vision
 @testable import ApexHRNS
 
 /// Pictures with invented codes, made here.
@@ -56,39 +55,54 @@ enum Drawn {
 
 @Suite("Codes in pictures")
 struct PictureCodesTests {
-    @Test(arguments: [110, 130, 150, 180, 210, 240, 300] as [CGFloat])
-    func probe(width: CGFloat) {
-        let text = Drawn.link()
-        let reader = PictureCodes.Reader()
-        for scale in [1, 0.8, 0.66, 0.5, 0.4] as [CGFloat] {
-            let sharp = Drawn.screenshot([text], width: width)
-            let image = scale == 1 ? sharp : Drawn.soft(sharp, scale)
-            let data = scale == 1 ? image.pngData()! : image.jpegData(compressionQuality: 0.3)!
-            let picture = UIImage(data: data)!.cgImage!
-            var line = "whole \(reader.withCoreImage(picture).count)"
-            let place = CGRect(x: 320, y: 320, width: 640, height: 640)
-            var time = 0.0
-            for factor in [1, 1.5, 2, 3, 4] as [CGFloat] {
-                let piece = PictureCodes.enlarge(picture, place, by: factor)!
-                let start = Date.now
-                line += " x\(factor) \(reader.withCoreImage(piece).count)"
-                time = Date.now.timeIntervalSince(start)
-                if scale == 1, width == 180 {
-                    let start = Date.now
-                    let vision = reader.withVision(piece).count
-                    print("PROBE: error: time x\(factor) core \(Int(time * 1_000)) vision \(Int(Date.now.timeIntervalSince(start) * 1_000)) found \(vision)")
-                }
-            }
-            print("PROBE: error: \(Int(width)) \(scale) \(line)")
-        }
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func read(_ image: UIImage) -> PhotoCode { PhotoCode.read(image.pngData(), now: now) }
+
+    @Test(arguments: [110, 180, 300] as [CGFloat])
+    func aSmallCodeInAScreenshotIsRead(width: CGFloat) {
+        #expect(read(Drawn.screenshot([Drawn.link()], width: width)) == .code(Drawn.link()))
     }
 
-    @Test func visionError() {
-        let request = VNDetectBarcodesRequest()
-        request.symbologies = [.qr]
-        do {
-            try VNImageRequestHandler(cgImage: Drawn.code(Drawn.link())).perform([request])
-            print("PROBE: error: vision \(request.results?.count ?? -1) revision \(request.revision) of \(VNDetectBarcodesRequest.supportedRevisions)")
-        } catch { print("PROBE: error: vision threw \((error as NSError).domain) \((error as NSError).code)") }
+    /// The smallest that is read after a picture lost half, or a third, of its sharpness and was pressed hard.
+    @Test(arguments: [(180, 0.5), (150, 0.66), (240, 0.4)] as [(CGFloat, CGFloat)])
+    func aSoftCodeInAPressedScreenshotIsRead(width: CGFloat, scale: CGFloat) {
+        let data = Drawn.soft(Drawn.screenshot([Drawn.link()], width: width), scale).jpegData(compressionQuality: 0.3)
+        #expect(PhotoCode.read(data, now: now) == .code(Drawn.link()))
+    }
+
+    @Test func aCodeTooSoftToReadSaysSo() {
+        let data = Drawn.soft(Drawn.screenshot([Drawn.link()], width: 110), 0.4).jpegData(compressionQuality: 0.3)
+        #expect(PhotoCode.read(data, now: now) == .unreadable)
+    }
+
+    @Test func noCodeAndNoPicture() {
+        #expect(read(Drawn.screenshot([], width: 0)) == .unreadable)
+        #expect(PhotoCode.read(Data("not a picture".utf8), now: now) == .unreadable)
+        #expect(PhotoCode.read(Data(), now: now) == .unreadable)
+        #expect(PhotoCode.read(nil, now: now) == .unreadable)
+    }
+
+    @Test func aForeignCodeIsIgnored() {
+        let foreign = "https://example.com/menu"
+        #expect(read(Drawn.screenshot([foreign], width: 300)) == .notApex)
+        #expect(read(Drawn.screenshot([foreign, Drawn.link()], width: 300)) == .code(Drawn.link()))
+    }
+
+    @Test func aCodeThatOnlyLooksLikeOursIsNone() {
+        #expect(read(Drawn.screenshot(["apexhrns:link?v=1&n=Studio"], width: 300)) == .notApex)
+    }
+
+    @Test func severalAreNotGuessedBetween() {
+        #expect(read(Drawn.screenshot([Drawn.link(), Drawn.link(name: "Attic", key: "g")], width: 300)) == .several)
+        #expect(read(Drawn.screenshot([Drawn.link(), Drawn.link()], width: 300)) == .code(Drawn.link()), "the same one twice")
+    }
+
+    @Test func anExpiredCodeIsSaidBeforeTrying() {
+        #expect(read(Drawn.screenshot([Drawn.link(expires: 1_799_999_999)], width: 300)) == .expired)
+    }
+
+    @Test func aCodeOfALaterApexAsksForAnUpdate() {
+        #expect(read(Drawn.screenshot([Drawn.link(version: 2)], width: 300)) == .newerVersion)
     }
 }

@@ -353,8 +353,12 @@ final class ApexHRNSUITests: XCTestCase {
     /// The pinned ask stands below the last row, not on it.
     func testTheReplaceRowStaysClear() {
         show("17l-pc-page-with-ask", "homeBusy", "-route", "pc") { for _ in 0..<3 { self.app.swipeUp() } }
-        XCTAssertTrue(app.buttons["Replace this PC"].isHittable)
-        XCTAssertTrue(app.buttons["Unlink this iPhone"].isHittable)
+        let pill = app.descendants(matching: .any)["askPill"].firstMatch
+        XCTAssertTrue(pill.exists)
+        for row in ["Replace this PC", "Unlink this iPhone"] {
+            XCTAssertTrue(app.buttons[row].isHittable, row)
+            XCTAssertLessThanOrEqual(app.buttons[row].frame.maxY, pill.frame.minY, row)
+        }
     }
 
     func testLinkWaits() {
