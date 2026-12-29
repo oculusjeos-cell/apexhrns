@@ -121,8 +121,18 @@ struct Question: Identifiable, Equatable, Sendable {
         case withdrawn
     }
 
+    /// What the PC says about an option that changes how much the chat asks. The field names are provisional.
+    struct Effect: Equatable, Sendable {
+        /// The rank of the mode it leads to.
+        var rank: Int?
+        /// It leads to a mode that asks no more than the one now.
+        var loosens: Bool?
+    }
+
     let id: String
     var chatID: Chat.ID?
+    /// By option, for the options that have one.
+    var effects: [String: Effect] = [:]
     var title: String?
     /// Markdown.
     var message: String?
@@ -144,6 +154,23 @@ struct Question: Identifiable, Equatable, Sendable {
 
     var isOpen: Bool {
         if case .ended = phase { false } else { true }
+    }
+
+    /// Face ID or the passcode comes first when an answer may let the chat ask less. `permission` is the
+    /// chat's own, nil when the PC has not said.
+    func needsUnlock(for answer: Answer, in permission: Permission?) -> Bool {
+        let picked = switch answer {
+        case .choice(let option): [option]
+        case .choices(let options): options
+        default: [String]()
+        }
+        return picked.contains { option in
+            guard let effect = effects[option] else { return false }
+            if effect.loosens == true { return true }
+            guard let rank = effect.rank else { return false }
+            guard let current = permission?.rank else { return true }
+            return rank > current
+        }
     }
 }
 

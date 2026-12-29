@@ -78,10 +78,12 @@ struct Permission: Equatable, Sendable {
         var until: Date
     }
 
+    /// The rank of the mode now.
+    var rank: Int? { modes.first { $0.id == mode }?.rank }
+
     /// Face ID or the passcode comes first, unless the new mode is known to be stricter than the one now.
     func needsUnlock(toSwitchTo mode: String) -> Bool {
-        func rank(_ id: String) -> Int? { modes.first { $0.id == id }?.rank }
-        guard let new = rank(mode), let current = rank(self.mode) else { return true }
+        guard let new = modes.first(where: { $0.id == mode })?.rank, let current = rank else { return true }
         return new >= current
     }
 }

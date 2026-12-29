@@ -234,7 +234,8 @@ struct AlertTextTests {
         ["fields": [["name": "command"]]], ["fields": [["name": "command", "value": .string(String(repeating: "a", count: 501))]]],
         ["fields": [["name": "command", "value": .string(String(repeating: "\n", count: 10))]]],
         ["fields": [["name": "command", "value": "ls \u{202e}txt"]]], ["fields": [["name": "command", "value": "ls \u{200b}x"]]],
-        ["fields": [["name": "command", "value": "date +%s"]]], ["title": "Use 100%"], ["fields": [["name": "command", "value": "ls \u{3164}x"]]],
+        ["fields": [["name": "command", "value": "date +%s"]]], ["title": "Use 100%"], ["title": "Use %\u{301}s"],
+        ["fields": [["name": "command", "value": "date +%\u{301}s"]]], ["fields": [["name": "command", "value": "ls \u{3164}x"]]],
         ["fields": [["name": "command", "value": .string("a" + String(repeating: "\u{301}", count: 3))]]],
         ["fields": [["name": "text", "value": "a\npath: b.txt"], ["name": "path", "value": "c.txt"]]],
         ["title": "Run\u{0}"], ["title": .string(String(repeating: "a", count: 81))], ["fields": [], "effect": ""],
@@ -303,6 +304,8 @@ struct AlertTextTests {
     @Test func percentSignsAreDoubledForIOS() {
         #expect("date +%s 100%".escapingPercent == "date +%%s 100%%")
         #expect("plain".escapingPercent == "plain")
+        // Compared by code point, as `==` on texts would also take another spelling.
+        #expect(Array("%\u{301}s".escapingPercent.unicodeScalars) == Array("%%\u{301}s".unicodeScalars))
     }
 
     @Test func whatDoesNotOpenSaysNothing() throws {

@@ -62,7 +62,7 @@ final class Rig {
 
     var entries: [Entry] { store.transcript("c1").entries }
 
-    static func approval(_ id: String = "p1", digest: String = "d1", left: JSONValue = 60_000, chat: JSONValue = "c1", more: [String: JSONValue] = [:]) -> JSONValue {
+    nonisolated static func approval(_ id: String = "p1", digest: String = "d1", left: JSONValue = 60_000, chat: JSONValue = "c1", more: [String: JSONValue] = [:]) -> JSONValue {
         .object([
             "id": .string(id), "sessionId": chat, "toolName": "Bash", "title": "Run a command", "effect": "Runs it", "risk": "high",
             "fields": [["name": "command", "value": .string("ls \(digest)")]], "complete": true, "desktopOnly": false, "digest": .string(digest), "ttlMs": left,

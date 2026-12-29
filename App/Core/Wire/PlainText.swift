@@ -6,7 +6,7 @@ extension String {
     /// Every character shows, in the order it is in, and all of it fits. Only such a text may carry an Allow at a glance.
     /// Letters written from right to left turn the text around them, so they need the whole screen too.
     func isPlainlyReadable(upTo limit: Int = 500, lines: Int = 10) -> Bool {
-        guard unicodeScalars.count <= limit, split(separator: "\n", omittingEmptySubsequences: false).count <= lines else { return false }
+        guard unicodeScalars.count <= limit, unicodeScalars.count(where: { $0 == "\n" }) < lines else { return false }
         var marks = 0
         return unicodeScalars.allSatisfy { scalar in
             marks = scalar.isMark ? marks + 1 : 0
@@ -20,8 +20,10 @@ extension String {
         var text = ""
         var last: Unicode.Scalar = " "
         var marks = 0
-        // Windows ends its lines with two characters, and the first says nothing.
-        for scalar in replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
+        let scalars = Array(unicodeScalars)
+        for (index, scalar) in scalars.enumerated() {
+            // Windows ends its lines with two characters, and the first says nothing.
+            if scalar == "\r", index + 1 < scalars.count, scalars[index + 1] == "\n" { continue }
             marks = scalar.isMark ? marks + 1 : 0
             // The joiner and the picture selector inside an emoji are part of it.
             let isInEmoji = (scalar.value == 0x200D || scalar.value == 0xFE0F) && last.value > 0x2000 && last.properties.isEmoji
@@ -36,13 +38,21 @@ extension String {
     }
 
     /// For the body of a notification. Apple's documentation asks for `%%` where a percent sign is meant.
-    var escapingPercent: String { replacingOccurrences(of: "%", with: "%%") }
+    /// By code point: a percent sign with an accent on it is another character, and still a percent sign to iOS.
+    var escapingPercent: String {
+        var text = String.UnicodeScalarView()
+        for scalar in unicodeScalars {
+            text.append(scalar)
+            if scalar == "%" { text.append(scalar) }
+        }
+        return String(text)
+    }
 }
 
-private extension Unicode.Scalar {
-    static let maxMarks = 2
+extension Unicode.Scalar {
+    fileprivate static let maxMarks = 2
 
-    var isPlain: Bool {
+    fileprivate var isPlain: Bool {
         if value < 0x80 { return (0x20...0x7E).contains(value) || self == "\n" }
         guard !isHidden, !isRightToLeft else { return false }
         return switch properties.generalCategory {
@@ -53,13 +63,14 @@ private extension Unicode.Scalar {
         }
     }
 
-    var isMark: Bool {
+    fileprivate var isMark: Bool {
         switch properties.generalCategory {
         case .nonspacingMark, .enclosingMark, .spacingMark: true
         default: false
         }
     }
 
+    /// Draws nothing, or moves what is around it.
     var isHidden: Bool {
         // The blank Braille cell, a note without a head and the place of a missing picture: symbols that draw nothing.
         if properties.isDefaultIgnorableCodePoint || [0x2800, 0x1D159, 0xFFFC].contains(value) { return true }
@@ -72,7 +83,7 @@ private extension Unicode.Scalar {
     }
 
     /// The blocks of the right to left scripts.
-    var isRightToLeft: Bool {
+    fileprivate var isRightToLeft: Bool {
         switch value {
         case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: true
         default: false

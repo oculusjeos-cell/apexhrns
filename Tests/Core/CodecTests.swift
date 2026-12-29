@@ -220,6 +220,18 @@ struct CodecTests {
         return question
     }
 
+    @Test func readsWhatAnOptionLeadsTo() throws {
+        let asked = try #require(try question(
+            #"{"id":"q","kind":"choice","options":["Stay",{"label":"Edit","rank":2,"loosens":true},{"label":"Plan","rank":0,"loosens":false},{"label":"Odd","loosens":"yes"},{"label":"Same"},{"label":"Same","rank":3}]}"#
+        ))
+        #expect(asked.shape == .choice(options: ["Stay", "Edit", "Plan", "Odd", "Same", "Same"], recommended: nil, several: false, allowsOther: true))
+        #expect(asked.effects == [
+            "Edit": Question.Effect(rank: 2, loosens: true), "Plan": Question.Effect(rank: 0, loosens: false),
+            "Odd": Question.Effect(rank: nil, loosens: true), "Same": Question.Effect(rank: 3, loosens: nil),
+        ])
+        #expect(try question(#"{"id":"q","kind":"choice","options":["a",{"rank":1}]}"#) == nil)
+    }
+
     @Test func readsEveryQuestion() throws {
         #expect(try question(#"{"id":"q","kind":"confirm","confirmLabel":"Go","cancelLabel":"No"}"#)?.shape == .confirm(yes: "Go", no: "No"))
         #expect(try question(#"{"id":"q","kind":"choice","options":["a","b"],"recommended":"b","multi":true,"allowOther":false}"#)?.shape

@@ -23,8 +23,9 @@ extension Data {
     }
 
     init?(hex: String) {
-        let digits = hex.compactMap(\.hexDigitValue)
-        guard digits.count == hex.count, digits.count % 2 == 0 else { return nil }
+        // Byte by byte: `Character` also takes full width digits.
+        let digits = hex.utf8.compactMap { byte in byte < 0x80 ? Character(Unicode.Scalar(byte)).hexDigitValue : nil }
+        guard digits.count == hex.utf8.count, digits.count % 2 == 0 else { return nil }
         self.init(stride(from: 0, to: digits.count, by: 2).map { UInt8(digits[$0] << 4 | digits[$0 + 1]) })
     }
 

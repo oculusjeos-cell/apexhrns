@@ -548,11 +548,15 @@ private extension Question {
         let kind = try f.needString("kind")
         let allowsOther = f.bool("allowOther") ?? true
         let shape: Shape
+        var effects: [String: Effect] = [:]
         switch kind {
         case "confirm": shape = .confirm(yes: f.id("confirmLabel"), no: f.id("cancelLabel"))
         case "choice":
-            guard let options = f.strings("options") else {
-                throw f.bad("options")
+            var options: [String] = []
+            for item in try f.needArray("options") {
+                guard let option = item.string ?? item["label"]?.string else { throw f.bad("options") }
+                options.append(option)
+                if let effect = Effect(item) { effects[option] = effect.joined(with: effects[option]) }
             }
             shape = .choice(options: options, recommended: f.id("recommended"), several: f.bool("multi") ?? false, allowsOther: allowsOther)
         case "ask": shape = .text(placeholder: f.id("placeholder"))
@@ -565,7 +569,26 @@ private extension Question {
         case "diff": shape = .change(TextChange(path: f.id("path"), old: f.string("before") ?? "", new: f.string("after") ?? ""))
         default: shape = .unknown(kind)
         }
-        self.init(id: try f.needID("id"), chatID: chat, title: f.id("title"), message: f.id("message"), shape: shape, askedAt: Date(timeIntervalSince1970: 0))
+        self.init(
+            id: try f.needID("id"), chatID: chat, effects: effects, title: f.id("title"), message: f.id("message"), shape: shape,
+            askedAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+}
+
+private extension Question.Effect {
+    /// Nil when the PC marked nothing. A mark that cannot be read counts as the worst one.
+    init?(_ option: JSONValue) {
+        let rank = option["rank"] ?? .null, loosens = option["loosens"] ?? .null
+        guard rank != .null || loosens != .null else { return nil }
+        let isBroken = (rank != .null && rank.int == nil) || (loosens != .null && loosens.bool == nil)
+        self.init(rank: rank.int.flatMap { Int(exactly: $0) }, loosens: isBroken ? true : loosens.bool)
+    }
+
+    /// Two options with one name cannot be told apart, so both marks count.
+    func joined(with other: Self?) -> Self {
+        guard let other else { return self }
+        return Self(rank: [rank, other.rank].compactMap { $0 }.max(), loosens: loosens == true || other.loosens == true ? true : loosens ?? other.loosens)
     }
 }
 

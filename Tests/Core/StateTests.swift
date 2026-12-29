@@ -46,6 +46,20 @@ struct StateTests {
         #expect(unknown.needsUnlock(toSwitchTo: "plan"))
     }
 
+    @Test func anAnswerThatLoosensTheChatNeedsTheUnlock() {
+        var question = Question(id: "q", shape: .choice(options: ["Stay", "Plan", "Edit", "Full"], recommended: nil, several: true, allowsOther: false), askedAt: now)
+        question.effects = ["Plan": .init(rank: 0, loosens: false), "Edit": .init(rank: 1, loosens: true), "Full": .init(rank: 4)]
+        let known = Permission(mode: "ask", epoch: 0, modes: [Permission.Mode(id: "ask", label: "Ask", detail: "", confirmsOnPC: false, rank: 1)])
+        #expect(!question.needsUnlock(for: .choice("Stay"), in: nil))
+        #expect(!question.needsUnlock(for: .choice("Plan"), in: known))
+        #expect(question.needsUnlock(for: .choice("Plan"), in: nil))
+        #expect(question.needsUnlock(for: .choice("Edit"), in: known))
+        #expect(question.needsUnlock(for: .choice("Full"), in: known))
+        #expect(question.needsUnlock(for: .choices(["Stay", "Edit"]), in: known))
+        #expect(!question.needsUnlock(for: .choices([]), in: nil))
+        #expect(!question.needsUnlock(for: .text("Edit"), in: nil))
+    }
+
     @Test func nothingLooksLiveWhileThePCIsAway() {
         let store = Fixture.pcOffline.store(now: now)
         #expect(store.status(of: store.chats[0]) == .lastKnownWaiting)

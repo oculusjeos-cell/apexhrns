@@ -62,6 +62,7 @@ struct BytesTests {
         #expect(Data(hex: "00ff10")?.hex == "00ff10")
         #expect(Data(hex: "0") == nil)
         #expect(Data(hex: "zz") == nil)
+        #expect(Data(hex: "\u{ff11}1") == nil)
     }
 
     @Test func checksums() throws {

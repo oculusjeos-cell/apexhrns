@@ -80,9 +80,9 @@ struct AlertText: Equatable, Sendable {
         let hasArrived = content["complete"]?.bool == true && content["shownInFull"]?.bool == true && content["fields"]?.array != nil && named.count == fields.count
         let isReadable = !shown.isEmpty && shown.isPlainlyReadable() && title.isPlainlyReadable(upTo: 80, lines: 1)
         // A line break in one of several parts could pass for the next part.
-        let isClear = named.count <= 1 || !named.contains { ($0.name + $0.value).contains("\n") }
+        let isClear = named.count <= 1 || !named.contains { ($0.name + $0.value).unicodeScalars.contains("\n") }
         // iOS treats percent signs in notifications in its own way, so what shows may not be what runs.
-        let hasPercent = title.contains("%") || shown.contains("%")
+        let hasPercent = title.unicodeScalars.contains("%") || shown.unicodeScalars.contains("%")
         let isWhole = hasArrived && isReadable && isClear && !hasPercent
         let digest = content["digest"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         let isPlainAsk = isLow && content["desktopOnly"]?.bool == false && (content["app"] ?? .null) == .null

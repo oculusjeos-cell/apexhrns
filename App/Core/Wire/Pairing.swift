@@ -111,7 +111,7 @@ struct LinkCode: Equatable, Sendable {
 
     /// A name from outside, safe to put into a sentence: one line, no characters that hide or turn text.
     static func label(_ name: String) -> String? {
-        let visible = name.unicodeScalars.filter { ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) }
+        let visible = name.unicodeScalars.filter { !$0.isHidden && $0.properties.generalCategory != .control }
         let label = String(String(String.UnicodeScalarView(visible)).trimmingCharacters(in: .whitespaces).prefix(80))
         // One "character" can carry endless marks.
         return label.isEmpty || label.utf8.count > 1_000 ? nil : label
