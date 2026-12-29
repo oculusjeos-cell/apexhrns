@@ -84,6 +84,12 @@ struct Approval: Identifiable, Equatable, Sendable {
         var isYes: Bool { self == .allow(.once) || self == .allow(.always) }
     }
 
+    /// Face ID or the passcode comes first for a yes that lasts, that is risky, or that goes to a sensitive app.
+    func needsUnlock(for decision: Decision) -> Bool {
+        guard decision.isYes else { return false }
+        return decision == .allow(.always) || risk == .high || app?.isSensitive == true
+    }
+
     /// Whether an Allow button may exist at all. Where it may stand is the screen's rule.
     var canAllow: Bool { isComplete && shownInFull && !desktopOnly && !digest.isEmpty }
 
@@ -127,6 +133,15 @@ struct Question: Identifiable, Equatable, Sendable {
         var rank: Int?
         /// It leads to a mode that asks no more than the one now.
         var loosens: Bool?
+
+        var isMarked: Bool { rank != nil || loosens != nil }
+
+        /// Only a rank known to be stricter goes free. With the PC's own word that it does not loosen, an equal one does too.
+        func needsUnlock(from current: Int?) -> Bool {
+            guard isMarked else { return false }
+            guard loosens != true, let rank, let current else { return true }
+            return loosens == false ? rank > current : rank >= current
+        }
     }
 
     let id: String
@@ -157,19 +172,22 @@ struct Question: Identifiable, Equatable, Sendable {
     }
 
     /// Face ID or the passcode comes first when an answer may let the chat ask less. `permission` is the
-    /// chat's own, nil when the PC has not said.
+    /// chat's own, nil when the PC has not said. Once one option is marked, only a no and the options as
+    /// offered can go without: the PC may read any other words as the marked one.
     func needsUnlock(for answer: Answer, in permission: Permission?) -> Bool {
-        let picked = switch answer {
-        case .choice(let option): [option]
-        case .choices(let options): options
-        default: [String]()
+        guard effects.values.contains(where: \.isMarked) else { return false }
+        let picked: [String]
+        switch answer {
+        case .confirm(let yes): return yes
+        case .choice(let option): picked = [option]
+        case .choices(let options): picked = options
+        case .text, .form: return true
         }
+        guard case .choice(let offered, _, _, _) = shape else { return true }
         return picked.contains { option in
-            guard let effect = effects[option] else { return false }
-            if effect.loosens == true { return true }
-            guard let rank = effect.rank else { return false }
-            guard let current = permission?.rank else { return true }
-            return rank > current
+            // By code point: text that only looks the same is not what was offered.
+            guard offered.contains(where: { $0.unicodeScalars.elementsEqual(option.unicodeScalars) }) else { return true }
+            return effects[option]?.needsUnlock(from: permission?.rank) == true
         }
     }
 }

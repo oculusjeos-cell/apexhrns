@@ -233,7 +233,17 @@ extension Engine: AppActions {
 
     // MARK: Waiting for the person
 
-    func answer(_ approval: Approval, _ decision: Approval.Decision) {
+    /// The last gate, whatever the screens did.
+    private func isUnlocked(_ isNeeded: Bool, _ proof: UnlockProof?) -> Bool { !isNeeded || proof?.use(at: now()) == true }
+
+    /// The same for an action with a key. While offline or already sending, `request` says so itself and the proof stays good.
+    private func isUnlocked(_ isNeeded: Bool, _ proof: UnlockProof?, for key: ActionKey) -> Bool {
+        guard offline == nil, !store.state(of: key).isSending, !isUnlocked(isNeeded, proof) else { return true }
+        store.actions[key] = .failed(ActionFailure(.needsUnlock))
+        return false
+    }
+
+    func answer(_ approval: Approval, _ decision: Approval.Decision, unlock: UnlockProof?) {
         guard let index = store.approvals.firstIndex(where: { $0.id == approval.id }), store.approvals[index].isOpen else { return }
         if case .sending = store.approvals[index].phase { return }
         var fields: [String: JSONValue] = ["approvalId": .string(approval.id), "decision": decision.isYes ? "allow" : "deny"]
@@ -255,6 +265,11 @@ extension Engine: AppActions {
             store.approvals[index].phase = .notSent(decision, offline)
             return
         }
+        // What waits now counts, and what was on screen as well.
+        guard isUnlocked(approval.needsUnlock(for: decision) || store.approvals[index].needsUnlock(for: decision), unlock) else {
+            store.approvals[index].phase = .notSent(decision, ActionFailure(.needsUnlock))
+            return
+        }
         store.approvals[index].phase = .sending(decision)
         store.approvals[index].hasChanged = false
         // The answer that already landed is a success the second time too.
@@ -264,12 +279,17 @@ extension Engine: AppActions {
         }
     }
 
-    func answer(_ question: Question.ID, _ answer: Answer) {
+    func answer(_ question: Question.ID, _ answer: Answer, unlock: UnlockProof?) {
         guard let index = store.questions.firstIndex(where: { $0.id == question }), store.questions[index].isOpen,
               store.questions[index].canAnswerHere, store.questions[index].phase != .sending
         else { return }
         if let offline {
             store.questions[index].phase = .notSent(offline)
+            return
+        }
+        let permission = store.questions[index].chatID.flatMap { store.permissions[$0] }
+        guard isUnlocked(store.questions[index].needsUnlock(for: answer, in: permission), unlock) else {
+            store.questions[index].phase = .notSent(ActionFailure(.needsUnlock))
             return
         }
         store.questions[index].phase = .sending
@@ -333,18 +353,20 @@ extension Engine: AppActions {
 
     func loadPermission(_ chat: Chat.ID) { request("session.permission.get", key: .permission(chat), chat: chat, onReconnect: .again) }
 
-    func setPermission(_ mode: String, for chat: Chat.ID) {
+    func setPermission(_ mode: String, for chat: Chat.ID, unlock: UnlockProof?) {
         // Without the number that came with the mode on screen, the PC cannot tell an old screen from a new one.
-        guard let epoch = store.permissions[chat]?.epoch else {
+        guard let permission = store.permissions[chat] else {
             store.actions[.permission(chat)] = .failed(offline ?? ActionFailure(.changed))
             return
         }
-        request("session.permission.set", ["mode": .string(mode), "expectedEpoch": .int(Int64(epoch))], key: .permission(chat), chat: chat)
+        guard isUnlocked(permission.needsUnlock(toSwitchTo: mode), unlock, for: .permission(chat)) else { return }
+        request("session.permission.set", ["mode": .string(mode), "expectedEpoch": .int(Int64(permission.epoch))], key: .permission(chat), chat: chat)
     }
 
     func loadAccess(_ chat: Chat.ID) { request("session.access", key: .loadAccess(chat), chat: chat, onReconnect: .again) }
 
-    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID) {
+    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID, unlock: UnlockProof?) {
+        guard isUnlocked(isOn, unlock, for: .setAccess(chat, item)) else { return }
         request(
             "session.capability.set", ["kind": .string(item.kind), "capabilityId": .string(item.id), "on": .bool(isOn)],
             key: .setAccess(chat, item), chat: chat, onReconnect: .again

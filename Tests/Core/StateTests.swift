@@ -57,7 +57,31 @@ struct StateTests {
         #expect(question.needsUnlock(for: .choice("Full"), in: known))
         #expect(question.needsUnlock(for: .choices(["Stay", "Edit"]), in: known))
         #expect(!question.needsUnlock(for: .choices([]), in: nil))
+        // Words that are not an offered option may still mean the marked one to the PC.
+        for answer in [Answer.text("Edit"), .text("Stay"), .text(""), .choice("edit"), .choices(["Stay", "Other"]), .form([:]), .confirm(true)] {
+            #expect(question.needsUnlock(for: answer, in: known), "\(answer)")
+        }
+        #expect(!question.needsUnlock(for: .confirm(false), in: nil))
+        question.effects = [:]
         #expect(!question.needsUnlock(for: .text("Edit"), in: nil))
+    }
+
+    @Test func anOptionThatOnlyLooksOfferedIsNot() {
+        var question = Question(id: "q", shape: .choice(options: ["Caf\u{e9}", "Full"], recommended: nil, several: false, allowsOther: true), askedAt: now)
+        question.effects = ["Full": .init(rank: 4)]
+        #expect(!question.needsUnlock(for: .choice("Caf\u{e9}"), in: nil))
+        #expect(question.needsUnlock(for: .choice("Cafe\u{301}"), in: nil))
+    }
+
+    /// The same line as a switch of modes: equal ranks cannot be compared.
+    @Test(arguments: [
+        (0, nil, false), (1, nil, true), (2, nil, true), (nil, nil, false), (0, false, false), (1, false, false), (2, false, true),
+        (nil, false, true), (0, true, true), (nil, true, true),
+    ] as [(Int?, Bool?, Bool)])
+    func aMarkIsReadOnTheSafeSide(rank: Int?, loosens: Bool?, needs: Bool) {
+        let effect = Question.Effect(rank: rank, loosens: loosens)
+        #expect(effect.needsUnlock(from: 1) == needs)
+        #expect(effect.needsUnlock(from: nil) == effect.isMarked)
     }
 
     @Test func nothingLooksLiveWhileThePCIsAway() {

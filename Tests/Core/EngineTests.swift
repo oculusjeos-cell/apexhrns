@@ -61,6 +61,8 @@ final class Rig {
     }
 
     var entries: [Entry] { store.transcript("c1").entries }
+    /// As if Face ID just passed.
+    var proof: UnlockProof { UnlockProof(passedAt: time) }
 
     nonisolated static func approval(_ id: String = "p1", digest: String = "d1", left: JSONValue = 60_000, chat: JSONValue = "c1", more: [String: JSONValue] = [:]) -> JSONValue {
         .object([
@@ -717,10 +719,10 @@ struct EngineSendingTests {
 
     @Test func aPermissionChangeCarriesTheScreensNumber() {
         let rig = Rig.live()
-        rig.engine.setPermission("auto", for: "c1")
+        rig.engine.setPermission("auto", for: "c1", unlock: rig.proof)
         #expect(rig.store.state(of: .permission("c1")).failure?.reason == .changed)
         rig.link.say(["t": "session.permission.result", "sessionId": "c1", "ok": true, "mode": "ask", "epoch": 0, "modes": [["id": "ask", "label": "Ask"]]])
-        rig.engine.setPermission("auto", for: "c1")
+        rig.engine.setPermission("auto", for: "c1", unlock: rig.proof)
         #expect(rig.link.last("session.permission.set")?["expectedEpoch"]?.int == 0)
         rig.link.say(["t": "session.permission.result", "id": rig.link.sent[0]["id"] ?? .null, "sessionId": "c1", "ok": false, "code": "stale-epoch", "mode": "plan", "epoch": 3])
         #expect(rig.store.state(of: .permission("c1")).failure?.reason == .changed)
@@ -744,18 +746,75 @@ struct EngineAskTests {
         ].merging(fields) { $1 }))
     }
 
+    /// The last gate is in the engine: a screen that forgets to ask changes nothing on the PC.
+    @Test(arguments: [("high", nil, .once), ("low", nil, .always), ("low", ["id": "ledger", "sensitive": true], .once)] as [(String, JSONValue?, Approval.Scope)])
+    func aYesThatNeedsTheUnlockWaitsForIt(risk: String, app: JSONValue?, scope: Approval.Scope) throws {
+        let (rig, approval) = try waiting(Rig.approval(more: ["risk": .string(risk), "scopes": ["once", "always"], "app": app ?? .null]))
+        let decision = Approval.Decision.allow(scope)
+        #expect(approval.needsUnlock(for: decision))
+        rig.engine.answer(approval, decision, unlock: nil)
+        #expect(rig.store.approval("p1")?.phase == .notSent(decision, ActionFailure(.needsUnlock)))
+        let old = rig.proof
+        rig.time += 31
+        rig.engine.answer(approval, decision, unlock: old)
+        rig.engine.answer(approval, decision, unlock: UnlockProof(passedAt: rig.time.addingTimeInterval(5)))
+        #expect(rig.link.sent.isEmpty)
+        rig.engine.answer(approval, decision, unlock: rig.proof)
+        #expect(rig.link.all("approval.answer").count == 1)
+    }
+
+    @Test func aHarmlessYesAndEveryNoNeedNoUnlock() throws {
+        let (rig, approval) = try waiting(Rig.approval(more: ["risk": "low"]))
+        rig.engine.answer(approval, .allow(.once), unlock: nil)
+        #expect(rig.link.all("approval.answer").count == 1)
+        let (other, risky) = try waiting()
+        other.engine.answer(risky, .deny, unlock: nil)
+        #expect(other.link.all("approval.answer").count == 1)
+    }
+
+    @Test func oneProofIsGoodForOneThing() {
+        let rig = Rig.live(), proof = rig.proof
+        let one = AccessItem.Reference(kind: "tools", id: "web"), two = AccessItem.Reference(kind: "tools", id: "files")
+        rig.engine.setAccess(one, isOn: true, in: "c1", unlock: proof)
+        rig.engine.setAccess(two, isOn: true, in: "c1", unlock: proof)
+        #expect(rig.link.all("session.capability.set").count == 1)
+        #expect(rig.store.state(of: .setAccess("c1", two)).failure?.reason == .needsUnlock)
+        // Off is always free.
+        rig.engine.setAccess(two, isOn: false, in: "c1", unlock: nil)
+        #expect(rig.link.all("session.capability.set").count == 2)
+    }
+
+    @Test func aLooserModeAndAMarkedOptionNeedTheUnlock() {
+        let rig = Rig.live()
+        rig.engine.loadPermission("c1")
+        rig.link.say(["t": "session.permission.result", "id": rig.link.last("session.permission.get")?["id"] ?? .null, "sessionId": "c1", "ok": true, "mode": "ask", "epoch": 0, "modes": [
+            ["id": "plan", "label": "Plan", "rank": 0], ["id": "ask", "label": "Ask", "rank": 1], ["id": "full", "label": "Full", "rank": 4],
+        ]])
+        rig.engine.setPermission("full", for: "c1", unlock: nil)
+        #expect(rig.store.state(of: .permission("c1")).failure?.reason == .needsUnlock)
+        #expect(rig.link.all("session.permission.set").isEmpty)
+        rig.link.say(["t": "ask.request", "sessionId": "c1", "ask": ["id": "q1", "kind": "choice", "options": ["No", ["label": "Go", "rank": 2, "loosens": true]]]])
+        rig.engine.answer("q1", .choice("Go"), unlock: nil)
+        #expect(rig.store.questions.first?.phase == .notSent(ActionFailure(.needsUnlock)))
+        #expect(rig.link.all("ask.answer").isEmpty)
+        rig.engine.answer("q1", .choice("Go"), unlock: rig.proof)
+        #expect(rig.link.all("ask.answer").count == 1)
+        rig.engine.setPermission("plan", for: "c1", unlock: nil)
+        #expect(rig.link.all("session.permission.set").count == 1)
+    }
+
     @Test func fromWaitingToConfirmed() throws {
         let (rig, approval) = try waiting()
         #expect(approval.deadline == rig.time.addingTimeInterval(60))
         #expect(approval.lifetime == 60)
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         #expect(rig.store.approval("p1")?.phase == .sending(.allow(.once)))
         let sent = try #require(rig.link.last("approval.answer"))
         #expect(sent["decision"]?.string == "allow")
         #expect(sent["digest"]?.string == "d1")
         #expect(sent["scope"] == nil)
         // A second tap does nothing.
-        rig.engine.answer(approval, .deny)
+        rig.engine.answer(approval, .deny, unlock: nil)
         #expect(rig.link.all("approval.answer").count == 1)
         result(rig, ok: true, ["outcome": "allowed"])
         #expect(rig.store.approval("p1")?.phase == .ended(.allowed, by: .phone))
@@ -771,17 +830,17 @@ struct EngineAskTests {
         rig.board([Rig.approval(digest: "d2")])
         #expect(rig.store.approval("p1")?.hasChanged == true)
         // Tapped on the old card.
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         #expect(rig.link.sent.isEmpty)
         #expect(rig.store.approval("p1")?.phase == .notSent(.allow(.once), ActionFailure(.changed)))
         let new = try #require(rig.store.approval("p1"))
-        rig.engine.answer(new, .allow(.once))
+        rig.engine.answer(new, .allow(.once), unlock: rig.proof)
         #expect(rig.link.last("approval.answer")?["digest"]?.string == "d2")
     }
 
     @Test func changedWhileTheAnswerWasOnItsWay() throws {
         let (rig, approval) = try waiting()
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         result(rig, ok: false, ["code": "changed", "error": "It changed."])
         #expect(rig.store.approval("p1")?.phase == .notSent(.allow(.once), ActionFailure(.changed, message: "It changed.")))
         #expect(rig.store.approval("p1")?.isOpen == true)
@@ -792,7 +851,7 @@ struct EngineAskTests {
 
     @Test func goneWhileTheAnswerWasOnItsWay() throws {
         let (rig, approval) = try waiting()
-        rig.engine.answer(approval, .deny)
+        rig.engine.answer(approval, .deny, unlock: nil)
         result(rig, ok: false, ["code": "gone", "outcome": "allowed", "by": "desktop"])
         #expect(rig.store.approval("p1")?.phase == .ended(.allowed, by: .desktop))
     }
@@ -822,16 +881,16 @@ struct EngineAskTests {
 
     @Test func noAnswerCanBeTriedAgain() throws {
         let (rig, approval) = try waiting()
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         rig.wait(13)
         #expect(rig.store.approval("p1")?.phase == .notSent(.allow(.once), ActionFailure(.notConfirmed)))
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         #expect(rig.link.all("approval.answer").count == 2)
     }
 
     @Test func anAnswerSurvivesADrop() throws {
         let (rig, approval) = try waiting()
-        rig.engine.answer(approval, .deny)
+        rig.engine.answer(approval, .deny, unlock: nil)
         let id = rig.link.last("approval.answer")?["id"]
         rig.link.onEvent?(.lost)
         #expect(rig.store.approval("p1")?.phase == .sending(.deny))
@@ -847,7 +906,7 @@ struct EngineAskTests {
     @Test func offlineNothingIsAnswered() throws {
         let (rig, approval) = try waiting()
         rig.link.onEvent?(.presence(isOnline: false))
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         #expect(rig.store.approval("p1")?.phase == .notSent(.allow(.once), ActionFailure(.pcOffline)))
         rig.link.onEvent?(.ready)
         #expect(rig.link.all("approval.answer").isEmpty)
@@ -855,19 +914,19 @@ struct EngineAskTests {
 
     @Test func whatIsNotShownWholeCannotBeAllowed() throws {
         let (rig, approval) = try waiting(Rig.approval(more: ["complete": false]))
-        rig.engine.answer(approval, .allow(.once))
+        rig.engine.answer(approval, .allow(.once), unlock: rig.proof)
         #expect(rig.link.sent.isEmpty)
-        rig.engine.answer(approval, .deny)
+        rig.engine.answer(approval, .deny, unlock: nil)
         #expect(rig.link.last("approval.answer")?["decision"]?.string == "deny")
         #expect(rig.link.last("approval.answer")?["shownInFull"] == nil)
     }
 
     @Test func widerAnswersOnlyWhenOffered() throws {
         let (rig, approval) = try waiting()
-        rig.engine.answer(approval, .allow(.always))
+        rig.engine.answer(approval, .allow(.always), unlock: rig.proof)
         #expect(rig.link.sent.isEmpty)
         let (other, offered) = try waiting(Rig.approval(more: ["scopes": ["once", "always"]]))
-        other.engine.answer(offered, .allow(.always))
+        other.engine.answer(offered, .allow(.always), unlock: other.proof)
         let always = try #require(other.link.last("approval.answer"))
         #expect(always["scope"]?.string == "always")
         #expect(always["decision"]?.string == "allow")
@@ -878,7 +937,7 @@ struct EngineAskTests {
     /// The PC's third choice is a no that lasts. It must never go out as an allow.
     @Test func neverIsANo() throws {
         let (rig, approval) = try waiting(Rig.approval(more: ["scopes": ["once", "never"], "desktopOnly": true]))
-        rig.engine.answer(approval, .allow(.never))
+        rig.engine.answer(approval, .allow(.never), unlock: nil)
         let sent = try #require(rig.link.last("approval.answer"))
         #expect(sent["decision"]?.string == "deny")
         #expect(sent["scope"]?.string == "never")
@@ -886,7 +945,7 @@ struct EngineAskTests {
         result(rig, ok: true)
         #expect(rig.store.approval("p1")?.phase == .ended(.denied, by: .phone))
         let (cut, half) = try waiting(Rig.approval(more: ["scopes": ["once", "never"], "complete": false]))
-        cut.engine.answer(half, .allow(.never))
+        cut.engine.answer(half, .allow(.never), unlock: nil)
         #expect(cut.link.last("approval.answer") == nil)
     }
 
@@ -918,7 +977,7 @@ struct EngineAskTests {
     @Test func aQuestionIsAnswered() {
         let rig = Rig.live()
         asked(rig)
-        rig.engine.answer("q1", .confirm(false))
+        rig.engine.answer("q1", .confirm(false), unlock: nil)
         #expect(rig.store.question("q1")?.phase == .sending)
         let sent = rig.link.last("ask.answer")
         #expect(sent?["askId"]?.string == "q1")
@@ -951,7 +1010,7 @@ struct EngineAskTests {
         for (answer, key, value) in answers {
             let rig = Rig.live()
             asked(rig)
-            rig.engine.answer("q1", answer)
+            rig.engine.answer("q1", answer, unlock: nil)
             #expect(rig.link.last("ask.answer")?[key] == value)
         }
     }

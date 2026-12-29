@@ -585,10 +585,10 @@ private extension Question.Effect {
         self.init(rank: rank.int.flatMap { Int(exactly: $0) }, loosens: isBroken ? true : loosens.bool)
     }
 
-    /// Two options with one name cannot be told apart, so both marks count.
+    /// Two options with one name cannot be told apart. Unless their marks agree, they count as the worst one.
     func joined(with other: Self?) -> Self {
-        guard let other else { return self }
-        return Self(rank: [rank, other.rank].compactMap { $0 }.max(), loosens: loosens == true || other.loosens == true ? true : loosens ?? other.loosens)
+        guard let other, other != self else { return self }
+        return Self(rank: [rank, other.rank].compactMap { $0 }.max(), loosens: true)
     }
 }
 

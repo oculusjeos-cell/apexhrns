@@ -52,9 +52,10 @@ protocol AppActions: AnyObject {
 
     // Waiting for the person. State is in the approval's and the question's `phase`.
     /// Pass the approval that was on screen: if the PC now has another input, nothing is allowed.
-    /// Ask for Face ID before calling this with an allow.
-    func answer(_ approval: Approval, _ decision: Approval.Decision)
-    func answer(_ question: Question.ID, _ answer: Answer)
+    /// `unlock` is needed when `approval.needsUnlock(for:)` or `question.needsUnlock(for:in:)` says so. Without
+    /// it nothing is sent, and the phase says `.needsUnlock`.
+    func answer(_ approval: Approval, _ decision: Approval.Decision, unlock: UnlockProof?)
+    func answer(_ question: Question.ID, _ answer: Answer, unlock: UnlockProof?)
     func setAside(_ question: Question.ID, _ isSetAside: Bool)
 
     // New chats
@@ -72,9 +73,11 @@ protocol AppActions: AnyObject {
     func setEffort(_ effort: String, for chat: Chat.ID)
     func setFast(_ isOn: Bool, for chat: Chat.ID)
     func loadPermission(_ chat: Chat.ID)
-    func setPermission(_ mode: String, for chat: Chat.ID)
+    /// `unlock` is needed when the chat's `permission.needsUnlock(toSwitchTo:)` says so.
+    func setPermission(_ mode: String, for chat: Chat.ID, unlock: UnlockProof?)
     func loadAccess(_ chat: Chat.ID)
-    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID)
+    /// `unlock` is needed to turn something on.
+    func setAccess(_ item: AccessItem.Reference, isOn: Bool, in chat: Chat.ID, unlock: UnlockProof?)
     func compact(_ chat: Chat.ID)
     func clear(_ chat: Chat.ID)
     func rename(_ chat: Chat.ID, to title: String)
