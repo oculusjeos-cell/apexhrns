@@ -1,0 +1,14 @@
+*.xcodeproj
+DerivedData/
+.build/
+.testflight/
+.DS_Store
+xcuserdata/
+__pycache__/
+*.p8
+*.token
+*.p12
+*.pem
+*.mobileprovision
+.env*
+.agent/
