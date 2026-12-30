@@ -25,12 +25,13 @@ final class AppCore {
     /// Reads the saved link and the last known state at once. Nothing connects before `actions.didBecomeActive()`.
     /// Without a link the store is empty and `store.link.phase` is `.notLinked`.
     static func live() -> AppCore {
+        let build = AppBuild.current
         let link = SocketLink(
             signIn: DeviceSignIn(relay: URLSessionRelay()), transport: URLSessionTransport(),
-            vault: KeychainVault(), line: line, label: UIDevice.current.name
+            vault: KeychainVault(), line: line, label: UIDevice.current.name, build: build
         )
         let store = AppStore()
-        let engine = Engine(store: store, link: link, cache: FileCache())
+        let engine = Engine(store: store, link: link, cache: FileCache(), build: build)
         let push = PushDesk(engine: engine, vault: SharedKeychainVault(), line: line) {
             Activity<RunActivity>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
                 .compactMap { card in card.pushToken.map { PushDesk.Card(id: card.id, token: $0) } }

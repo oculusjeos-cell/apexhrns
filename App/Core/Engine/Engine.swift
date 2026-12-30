@@ -68,6 +68,8 @@ final class Engine {
     var recentRefusals: [(type: String, chat: Chat.ID?, at: Date)] = []
     /// A scanned code of another PC, until the person decides.
     var otherPC: LinkCode?
+    /// The build of this app, for the PC.
+    let build: String?
     /// Tells the PC where to send notifications.
     var push: PushDesk?
     private var noticeCount = 0
@@ -81,12 +83,13 @@ final class Engine {
     }
 
     init(
-        store: AppStore, link: any PCLink, cache: any StateCache,
+        store: AppStore, link: any PCLink, cache: any StateCache, build: String?,
         now: @escaping () -> Date = { .now }, newID: @escaping () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.store = store
         self.link = link
         self.cache = cache
+        self.build = build
         self.now = now
         self.newID = newID
         savedAt = now()
@@ -227,7 +230,7 @@ final class Engine {
             pending[index].deadline = now().addingTimeInterval(pending[index].patience)
             pending[index].messages.forEach(link.send)
         }
-        link.send(message("app.state", id: newID(), ["active": .bool(link.isInFront)]))
+        link.send(appState())
         push?.register()
     }
 
@@ -285,6 +288,9 @@ final class Engine {
     }
 
     // MARK: Requests
+
+    /// Whether somebody looks at the app, and which build it is.
+    func appState() -> JSONValue { message("app.state", id: newID(), AppPresence(isInFront: link.isInFront, build: build).fields) }
 
     func message(_ type: String, id: String, _ fields: [String: JSONValue] = [:]) -> JSONValue {
         .object(fields.merging(["v": 1, "t": .string(type), "id": .string(id)]) { $1 })

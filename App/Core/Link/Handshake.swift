@@ -53,6 +53,7 @@ struct Handshake {
     /// The PC this phone is or will be linked to. A grant from any other is refused.
     private let fingerprint: String
     private let label: String
+    private let build: String?
     private var stored: StoredChannel?
     private var nonce: String?
     private var attempt: Attempt?
@@ -63,17 +64,18 @@ struct Handshake {
     private(set) var isReady = false
     private var hasAskedAgain = false
 
-    init(id: ChannelID, keys: any DeviceKeys, stored: StoredChannel?, code: LinkCode?, fingerprint: String, label: String) {
+    init(id: ChannelID, keys: any DeviceKeys, stored: StoredChannel?, code: LinkCode?, fingerprint: String, label: String, build: String?) {
         self.id = id
         self.keys = keys
         self.code = code
         self.fingerprint = code?.fingerprint ?? fingerprint
         self.label = label
+        self.build = build
         self.stored = stored?.id == id && code == nil ? stored : nil
     }
 
     /// The sealed text, or nil while the PC has not accepted this phone's proof.
-    /// `isPresence`: only says whether the app is in front, which may go out before the PC's first sealed frame.
+    /// `isPresence`: only says what `AppPresence` holds, which may go out before the PC's first sealed frame.
     mutating func seal(_ message: JSONValue, now: Int64, isPresence: Bool = false) -> String? {
         guard isReady || isPresence else { return nil }
         return try? channel?.seal(message.data, operationID: message["id"]?.string, now: now).json.text
@@ -207,15 +209,16 @@ struct Handshake {
 
     /// The PC's sealed frames come right behind this one, so the keys are made before the next text is read.
     ///
-    /// The PC drops a new phone that stays silent, so one goes back at once. It says nothing the relay may not know:
-    /// `pair.ready` came in clear, and what matters waits for the PC's first sealed frame.
+    /// The PC drops a new phone that stays silent, so one goes back at once. It says only whether the app is
+    /// in front and which build it is: `pair.ready` came in clear, and what matters waits for the PC's first sealed frame.
     private mutating func ready(_ frame: JSONValue, now: Int64, isInFront: Bool) -> [Effect] {
         guard channel == nil, let salt, let stored, let pcSalt = frame["salt"]?.string, ChannelSalts.isValid(pcSalt),
               let shared = try? keys.sharedSecret(with: stored.desktopExchangeKey) else { return [.ignored("pair.ready")] }
         channel = SecureChannel(id: id, keys: ChannelKeys(shared: shared, id: id, salts: ChannelSalts(phone: salt, pc: pcSalt)))
         self.salt = nil
-        let greeting: JSONValue = ["t": "app.state", "id": .string(UUID().uuidString.lowercased()), "active": .bool(isInFront)]
-        return seal(greeting, now: now, isPresence: true).map { [.send($0)] } ?? []
+        let greeting = AppPresence(isInFront: isInFront, build: build).fields
+            .merging(["t": "app.state", "id": .string(UUID().uuidString.lowercased())]) { $1 }
+        return seal(.object(greeting), now: now, isPresence: true).map { [.send($0)] } ?? []
     }
 
     private mutating func denied(_ frame: JSONValue) -> [Effect] {

@@ -17,7 +17,7 @@ final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable
     private var request: P256.KeyAgreement.PrivateKey?
     private var knownPhone: (signing: Data, exchange: Data)?
     private var received: [JSONValue] = []
-    private var greetingList: [Bool?] = []
+    private var stateList: [JSONValue] = []
     private var refusals: [FrameRefusal] = []
     private var wire: [String] = []
 
@@ -75,7 +75,8 @@ final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable
 
     var messages: [JSONValue] { lock.withLock { received } }
     /// What the sealed `app.state` frames that opened said. The phone sends one by itself with every proof the PC takes.
-    var greetings: [Bool?] { lock.withLock { greetingList } }
+    var greetings: [Bool?] { appStates.map { $0["active"]?.bool } }
+    var appStates: [JSONValue] { lock.withLock { stateList } }
     var types: [String] { messages.compactMap { $0["t"]?.string } }
     var refused: [FrameRefusal] { lock.withLock { refusals } }
     /// Every text the phone put on the wire, sealed or not.
@@ -291,7 +292,7 @@ final class ScriptedPC: SignIn, SocketTransport, RelayCalls, @unchecked Sendable
                     if fields["t"] == "deauth" { plain(.object(fields)) } else { say(.object(fields)) }
                 }
             }
-            if message["t"]?.string == "app.state" { greetingList.append(message["active"]?.bool) } else { received.append(message) }
+            if message["t"]?.string == "app.state" { stateList.append(message) } else { received.append(message) }
         } catch {
             refusals.append(error)
         }

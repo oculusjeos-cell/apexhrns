@@ -12,17 +12,17 @@ final class Rig {
     private(set) var engine: Engine!
     private var ids = 0
 
-    init(cache: MemoryCache = MemoryCache()) {
+    init(cache: MemoryCache = MemoryCache(), build: String? = "1.23") {
         self.cache = cache
-        engine = Engine(store: store, link: link, cache: cache, now: { [unowned self] in time }, newID: { [unowned self] in
+        engine = Engine(store: store, link: link, cache: cache, build: build, now: { [unowned self] in time }, newID: { [unowned self] in
             ids += 1
             return "id\(ids)"
         })
     }
 
     /// Connected, proved, and with a list.
-    static func live(_ rows: JSONValue = [["id": "c1", "title": "One", "streaming": false, "updatedAt": 1_000]]) -> Rig {
-        let rig = Rig()
+    static func live(_ rows: JSONValue = [["id": "c1", "title": "One", "streaming": false, "updatedAt": 1_000]], build: String? = "1.23") -> Rig {
+        let rig = Rig(build: build)
         rig.engine.didBecomeActive()
         rig.link.onEvent?(.presence(isOnline: true))
         rig.link.onEvent?(.ready)
@@ -307,7 +307,7 @@ struct EngineConnectionTests {
         let link = ScriptedLink()
         link.isReadable = false
         let store = AppStore()
-        let engine = Engine(store: store, link: link, cache: first.cache)
+        let engine = Engine(store: store, link: link, cache: first.cache, build: nil)
         engine.didBecomeActive()
         #expect(store.link.phase == .refused(.unreadable))
         #expect(link.connects == 0)
@@ -408,7 +408,7 @@ struct EngineConnectionTests {
         #expect(rig.store.chats.map(\.id) == ["c1"])
         rig.engine.didEnterBackground()
         let store = AppStore(), link = ScriptedLink()
-        let engine = Engine(store: store, link: link, cache: rig.cache)
+        let engine = Engine(store: store, link: link, cache: rig.cache, build: nil)
         #expect(store.link.phase == .connecting)
         #expect(store.chats.map(\.id) == ["c1"])
         engine.didBecomeActive()
@@ -430,6 +430,34 @@ struct EngineConnectionTests {
         rig.link.forget()
         rig.link.onEvent?(.ready)
         #expect(rig.link.last("app.state")?["active"]?.bool == false)
+    }
+
+    @Test func thePCIsToldTheBuild() {
+        let rig = Rig(build: "1.987654")
+        rig.engine.didBecomeActive()
+        rig.link.onEvent?(.ready)
+        #expect(rig.link.last("app.state") == ["v": 1, "t": "app.state", "id": "id2", "active": true, "appBuild": "1.987654"])
+        rig.engine.didEnterBackground()
+        #expect(rig.link.lastWords == [["v": 1, "t": "app.state", "id": "id3", "active": false, "appBuild": "1.987654"]])
+    }
+
+    /// The PC keeps the build it knows when the field is not there.
+    @Test func withoutABuildTheFieldIsLeftOut() {
+        let rig = Rig(build: nil)
+        rig.engine.didBecomeActive()
+        rig.link.onEvent?(.ready)
+        #expect(rig.link.last("app.state") == ["v": 1, "t": "app.state", "id": "id2", "active": true])
+        rig.engine.didEnterBackground()
+        #expect(rig.link.lastWords == [["v": 1, "t": "app.state", "id": "id3", "active": false]])
+    }
+
+    @Test func aBundleWithoutANumberHasNoBuild() {
+        #expect(AppBuild.number(in: ["CFBundleVersion": "1.987654"]) == "1.987654")
+        #expect(AppBuild.number(in: ["CFBundleVersion": "0"]) == "0")
+        #expect(AppBuild.number(in: ["CFBundleVersion": ""]) == nil)
+        #expect(AppBuild.number(in: ["CFBundleVersion": 7]) == nil)
+        #expect(AppBuild.number(in: [:]) == nil)
+        #expect(AppBuild.number(in: nil) == nil)
     }
 
     @Test func unlinkingWaitsForTheLink() {

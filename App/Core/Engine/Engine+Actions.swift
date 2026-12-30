@@ -68,7 +68,7 @@ extension Engine: AppActions {
     func didEnterBackground() {
         save()
         link.isInFront = false
-        link.disconnect(saying: message("app.state", id: newID(), ["active": false]))
+        link.disconnect(saying: appState())
         receive(.lost)
     }
 

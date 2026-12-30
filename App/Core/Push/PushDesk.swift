@@ -131,7 +131,7 @@ final class PushDesk: PushRegistrar {
                 "installId": .string(setup.installID), "alertToken": Self.hex(setup.alertToken), "startToken": Self.hex(setup.startToken),
                 "notifyKey": .string(key.bytes.base64URL), "notifyKeyId": .string(key.id),
                 "events": ["approval": true, "question": true, "finished": false, "error": true], "finishedFor": "followed", "followed": [], "quiet": false,
-                "appBuild": .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""), "locale": .string(Locale.current.identifier),
+                "appBuild": .string(engine.build ?? ""), "locale": .string(Locale.current.identifier),
                 "activities": .array(cards().map { ["activityId": .string($0.id), "updateToken": .string($0.token.hex)] }),
             ], key: nil)
         } catch { engine.store.reach.alerts = Self.unreadable }

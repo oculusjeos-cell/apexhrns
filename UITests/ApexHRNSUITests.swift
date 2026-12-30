@@ -361,6 +361,32 @@ final class ApexHRNSUITests: XCTestCase {
         }
     }
 
+    /// The same for the pages opened from there. "Notifications" opens the iPhone's own Settings.
+    func testThePagesOfThePCStayClear() {
+        show("17m-defaults-with-ask", "homeBusy", "-route", "pc") {
+            self.app.swipeUp()
+            self.app.buttons["Defaults for new chats"].tap()
+            XCTAssertTrue(self.app.navigationBars["Defaults for new chats"].waitForExistence(timeout: 10))
+            for _ in 0..<2 { self.app.swipeUp() }
+        }
+        assertAbovePill(app.staticTexts["Effort"].firstMatch, "Effort")
+
+        show("17n-diagnostics-with-ask", "pcLogged", "-route", "pc") {
+            self.app.swipeUp()
+            self.app.buttons["Diagnostics"].tap()
+            XCTAssertTrue(self.app.navigationBars["Diagnostics"].waitForExistence(timeout: 10))
+            for _ in 0..<5 { self.app.swipeUp() }
+        }
+        assertAbovePill(app.cells.containing(.staticText, identifier: "stale").firstMatch, "the last row")
+    }
+
+    private func assertAbovePill(_ row: XCUIElement, _ name: String) {
+        let pill = app.descendants(matching: .any)["askPill"].firstMatch
+        XCTAssertTrue(pill.exists, "the ask shows")
+        XCTAssertTrue(row.exists, name)
+        XCTAssertLessThanOrEqual(row.frame.maxY, pill.frame.minY, "\(name) ends at \(row.frame.maxY), the ask starts at \(pill.frame.minY)")
+    }
+
     func testLinkWaits() {
         show("10f-linking", "linking")
         show("10g-link-waiting", "linkWaiting")

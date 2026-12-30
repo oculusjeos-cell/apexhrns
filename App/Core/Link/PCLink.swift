@@ -122,6 +122,7 @@ final class SocketLink: PCLink {
     private let timing: LinkTiming
     private let line: DirectLine
     private let label: String
+    private let build: String?
     private let now: @Sendable () -> Date
     private var saved: SavedLink?
     /// The code in use and what became of it so far. It outlives a disconnect, so linking goes on after the app was away.
@@ -147,7 +148,7 @@ final class SocketLink: PCLink {
     }
 
     init(
-        signIn: any SignIn, transport: any SocketTransport, vault: any LinkVault, line: DirectLine, label: String,
+        signIn: any SignIn, transport: any SocketTransport, vault: any LinkVault, line: DirectLine, label: String, build: String?,
         timing: LinkTiming = LinkTiming(), now: @escaping @Sendable () -> Date = { .now },
         makeKeys: @escaping () throws -> SavedKeys = SavedKeys.make
     ) {
@@ -157,6 +158,7 @@ final class SocketLink: PCLink {
         self.vault = vault
         self.line = line
         self.label = label
+        self.build = build
         self.timing = timing
         self.now = now
         _ = load()
@@ -397,7 +399,8 @@ final class SocketLink: PCLink {
                 if let isOnline = ticket.isPCOnline { onEvent?(.presence(isOnline: isOnline)) }
                 let socket = try await transport.open(ticket, at: link.relay)
                 let machine = Handshake(
-                    id: ticket.channel, keys: keys, stored: link.channel, code: code, fingerprint: link.fingerprint, label: label
+                    id: ticket.channel, keys: keys, stored: link.channel, code: code, fingerprint: link.fingerprint, label: label,
+                    build: build
                 )
                 let session = LinkSession(socket: socket, machine: machine, offset: ticket.clockOffset, timing: timing, front: front, now: now)
                 guard !Task.isCancelled else {

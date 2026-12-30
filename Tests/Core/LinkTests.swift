@@ -46,12 +46,12 @@ struct LinkTests {
 
     /// Like the app after a fresh start: only the vault remembers.
     /// It waits so long for a goodbye that only an answer ends it, unless told otherwise.
-    private func phone(farewell: Duration = .seconds(60)) -> SocketLink {
+    private func phone(farewell: Duration = .seconds(60), build: String? = "1.23") -> SocketLink {
         var timing = LinkTiming()
         timing.farewell = farewell
         timing.firstRetry = 0.02
         timing.longestRetry = 0.05
-        return SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing)
+        return SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", build: build, timing: timing)
     }
 
     private var line: DirectLine { DirectLine(relay: pc, vault: vault, pause: .zero) }
@@ -349,7 +349,7 @@ struct LinkTests {
         pc.denial = ("busy", "Busy")
         var timing = LinkTiming()
         timing.firstRetry = 0.1
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing)
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", build: "1.23", timing: timing)
         let ears = Ears(link)
         link.link(with: try LinkCode(pc.code))
         try await Task.sleep(for: .milliseconds(1_000))
@@ -512,6 +512,25 @@ struct LinkTests {
         pc.drop()
         #expect(await eventually { ears.readies == 4 })
         #expect(pc.greetings == [false, true, false, true])
+        link.disconnect()
+    }
+
+    /// Before the PC said a word, and never where the relay can read it.
+    @Test(arguments: ["1.987654", nil] as [String?])
+    func theGreetingNamesTheBuild(build: String?) async throws {
+        pc.greets = false
+        let link = phone(build: build)
+        link.isInFront = true
+        link.link(with: try LinkCode(pc.code))
+        #expect(await eventually { pc.appStates.count == 1 })
+        var expected: [String: JSONValue] = ["t": "app.state", "active": true]
+        if let build { expected["appBuild"] = .string(build) }
+        #expect(pc.appStates.first?.object?.filter { $0.key != "id" } == expected)
+        #expect(pc.frames.allSatisfy { !$0.contains("1.987654") && !$0.contains("appBuild") })
+        let proofs = try pc.frames.map { try JSONValue(parsing: $0) }.filter { $0["t"]?.string == "pair.prove" }
+        #expect(proofs.count == 1)
+        #expect(proofs.first?.object?.keys.sorted() == ["proof", "salt", "t", "v"])
+        #expect(proofs.first?["v"] == 1)
         link.disconnect()
     }
 
@@ -678,7 +697,7 @@ struct LinkTests {
     @Test(arguments: [false, true])
     func aCodeThatRanOutWhileAwayIsOver(isKept: Bool) async throws {
         let clock = Mutex(Date.now)
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", now: { clock.withLock { $0 } })
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", build: "1.23", now: { clock.withLock { $0 } })
         let ears = Ears(link)
         if isKept {
             link.link(with: try LinkCode(pc.code))
@@ -721,7 +740,7 @@ struct LinkTests {
         let before = try #require(vault.content)
 
         struct NoKey: Error {}
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", makeKeys: { throw NoKey() })
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", build: "1.23", makeKeys: { throw NoKey() })
         let ears = Ears(link)
         link.connect()
         #expect(await eventually { ears.readies == 1 })
@@ -1057,7 +1076,7 @@ struct LinkTests {
         var timing = LinkTiming()
         timing.firstRetry = 0.02
         timing.longestRetry = 0.05
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing, now: { clock.withLock { $0 } })
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", build: "1.23", timing: timing, now: { clock.withLock { $0 } })
         let ears = Ears(link)
         link.link(with: try LinkCode(pc.code))
         #expect(await eventually { ears.readies == 1 })
@@ -1081,7 +1100,7 @@ struct LinkTests {
     @Test func aPauseCanBeCutShort() async throws {
         var timing = LinkTiming()
         timing.firstRetry = 3_600
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", timing: timing)
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: line, label: "Test phone", build: "1.23", timing: timing)
         let ears = Ears(link)
         link.link(with: try LinkCode(pc.code))
         #expect(await eventually { ears.readies == 1 })
@@ -1274,7 +1293,7 @@ struct LinkTests {
     func aReplacedPCIsTold(answer: String) async throws {
         let old = ScriptedPC()
         let toOld = DirectLine(relay: old, vault: vault, pause: .zero)
-        let first = SocketLink(signIn: old, transport: old, vault: vault, line: toOld, label: "Test phone")
+        let first = SocketLink(signIn: old, transport: old, vault: vault, line: toOld, label: "Test phone", build: "1.23")
         let firstEars = Ears(first)
         first.link(with: try LinkCode(old.code))
         try #require(await eventually { firstEars.readies == 1 })
@@ -1289,7 +1308,7 @@ struct LinkTests {
         }
         var timing = LinkTiming()
         timing.farewell = .milliseconds(300)
-        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: toOld, label: "Test phone", timing: timing)
+        let link = SocketLink(signIn: pc, transport: pc, vault: vault, line: toOld, label: "Test phone", build: "1.23", timing: timing)
         let ears = Ears(link)
         pc.greets = false
         link.link(with: try LinkCode(pc.code))

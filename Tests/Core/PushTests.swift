@@ -57,9 +57,19 @@ struct PushDeskTests {
         #expect(sent["events"] == ["approval": true, "question": true, "finished": false, "error": true])
         #expect(sent["quiet"]?.bool == false)
         #expect(sent["activities"] == [["activityId": "card-1", "updateToken": "0102"]])
+        #expect(sent["appBuild"]?.string == "1.23")
         // The same token again changes nothing.
         desk.setAlertToken(token)
         #expect(rig.link.all("push.register").count == 1)
+    }
+
+    /// This message always has the field, unlike `app.state`.
+    @Test func withoutABuildTheRegistrationSaysAnEmptyOne() {
+        let rig = Rig.live(build: nil)
+        let desk = makeDesk(rig)
+        desk.setAlertToken(token)
+        #expect(rig.link.last("push.register")?["appBuild"] == "")
+        withExtendedLifetime(desk) {}
     }
 
     /// The list is always there: an empty one says that no card is left.

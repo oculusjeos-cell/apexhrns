@@ -20,7 +20,7 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
     case chatSending, chatNotSent, chatQueued, chatStopping, chatLong, chatNotice
     // Sheets
     case plan, helpers, settings, permissionWaiting, compacting, access, toolDetail, newChat, newChatStarting
-    case pcPage, usageMissing, updateReady, updating, unlinkFailed
+    case pcPage, pcLogged, usageMissing, updateReady, updating, unlinkFailed
 
     var id: String { rawValue }
 
@@ -165,6 +165,10 @@ enum Fixture: String, CaseIterable, Identifiable, Sendable {
             make.quiet(store)
             store.actions[.newChat("new-1")] = .sending
         case .pcPage: break
+        case .pcLogged:
+            for number in 1...12 { store.diagnostics.unknown["sample.type.\(number)"] = number }
+            for number in 1...9 { store.diagnostics.malformed["sample.field.\(number)"] = number }
+            store.diagnostics.refused = ["stale": 2, "sample_last": 1]
         case .usageMissing:
             store.usage = UsageState(accounts: [make.account("acct-1", "claude", .missing, [])])
         case .updateReady:
