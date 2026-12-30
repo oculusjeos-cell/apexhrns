@@ -62,8 +62,7 @@ struct PCPage: View {
             }
             .formStyle(.grouped)
             .contentMargins(.top, 28, for: .scrollContent)
-            // The room of the ask under a page does not reach the list in here, and its last row would end below it.
-            .contentMargins(.bottom, router.pinned > 0 ? router.pinned + 16 : nil, for: .scrollContent)
+            .endsAboveAsk()
             .groupedPage()
             .refreshable { await refresh() }
             .toolbarVisibility(.hidden, for: .navigationBar)
@@ -321,6 +320,7 @@ private struct DiagnosticsPage: View {
                 .listRowBackground(Ink.elev)
             }
         }
+        .endsAboveAsk()
         .groupedPage()
         .overlay { if store.diagnostics.total == 0 { Text("Nothing logged").foregroundStyle(Ink.label2) } }
         .navigationTitle("Diagnostics")

@@ -122,6 +122,18 @@ extension View {
             .listSectionSpacing(16)
             .toolbarTitleDisplayMode(.inline)
     }
+
+    /// For a list inside a navigation stack: the room of the ask under a page does not reach it, and its last row
+    /// would end below the ask.
+    func endsAboveAsk() -> some View { modifier(EndsAboveAsk()) }
+}
+
+private struct EndsAboveAsk: ViewModifier {
+    @Environment(Router.self) private var router
+
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, router.pinned > 0 ? router.pinned + 16 : nil, for: .scrollContent)
+    }
 }
 
 /// The close button of a page that has a title bar.
