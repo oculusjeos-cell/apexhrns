@@ -26,7 +26,7 @@ struct DirectLine: Sendable {
         let saved: SavedLink?
         // Before the first unlock the keys cannot be read, and nothing is sent.
         do { saved = try vault.load() } catch { return .notDelivered }
-        guard let saved, saved.removal == nil else { return .notLinked }
+        guard let saved else { return .notLinked }
         return await send(payload, over: saved)
     }
 

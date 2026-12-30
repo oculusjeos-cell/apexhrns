@@ -76,8 +76,10 @@ final class Router {
     var finished: Set<Ask.ID> = []
     /// The ask an alert was about. It opens as soon as the PC sent it.
     var wanted: SheetRoute?
-    /// A code that came in as a link and waits for a yes.
+    /// A code that came in as a link or from a photo and waits for a yes.
     var incoming: LinkQuestion?
+    /// A linked phone is on the link screen to choose another PC. Its own link stays until the other one works.
+    private(set) var isChoosingPC = false
     /// Half filled answers, kept while their question is put aside.
     var answers: [Question.ID: AnswerDraft] = [:]
     /// Half written words of the small fields, by field.
@@ -89,7 +91,16 @@ final class Router {
         route?.isPartial == true ? [.height(partialHeight), .large] : [.large]
     }
 
+    func choosePC() {
+        returnTo = nil
+        incoming = nil
+        isChoosingPC = true
+    }
+
+    func stopChoosingPC() { isChoosingPC = false }
+
     func show(_ new: SheetRoute, from origin: String? = nil) {
+        isChoosingPC = false
         if sheetShown {
             withMotion(Motion.settle) { place(new) }
         } else {

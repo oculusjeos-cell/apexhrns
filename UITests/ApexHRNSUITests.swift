@@ -296,11 +296,6 @@ final class ApexHRNSUITests: XCTestCase {
         show("10b-link-code-expired", "linkExpired")
         show("10c-link-linked", "homeQuiet", "-route", "linked")
         show("10d-link-removed-on-pc", "unlinkedOnPC")
-        show("10j-link-erase-asks", "unlinkedOnPC") {
-            self.app.buttons["Erase chats from this iPhone"].tap()
-            // The question goes away by itself, so it is looked for at once.
-            XCTAssertTrue(self.app.buttons["Erase"].waitForExistence(timeout: 10), "erasing asks first")
-        }
     }
 
     func testLinkAsks() {
@@ -309,6 +304,61 @@ final class ApexHRNSUITests: XCTestCase {
         show("10l-link-replace", "homeQuiet", "-route", "replace")
         XCTAssertTrue(app.buttons["Replace"].waitForExistence(timeout: 10))
         show("10e-link-camera-off", "scanning", "-route", "camera")
+    }
+
+    /// The real picker belongs to the system, so these photos come from the app itself. Everything after it is real.
+    func testAPhotoOnlyAsks() {
+        show("10m-link-photo-asks", "scanning", "-photo", "code") { self.choosePhoto(until: "Link this iPhone?") }
+        XCTAssertTrue(shows("8421 0G84"), "the code to compare with the PC")
+        XCTAssertTrue(shows("Studio"))
+        XCTAssertEqual(linkTitle.label, "Link this iPhone?", "nothing links before the yes")
+        app.buttons["Link"].tap()
+        waitForTitle("Linking")
+    }
+
+    func testAPhotoWithoutOneGoodCodeSaysSo() {
+        show("10n-link-photo-unreadable", "scanning", "-photo", "none") { self.choosePhoto(until: "Could not read a code in this photo") }
+        XCTAssertTrue(app.buttons["choosePhoto"].isEnabled, "another one can be chosen")
+        show("10o-link-photo-expired", "scanning", "-photo", "expired") { self.choosePhoto(until: "The code in this photo expired") }
+        show("10p-link-photo-several", "scanning", "-photo", "several") { self.choosePhoto(until: "More than one Apex code in this photo") }
+        show("10q-link-photo-foreign", "scanning", "-photo", "foreign", light: true) { self.choosePhoto(until: "No Apex code in this photo") }
+        XCTAssertFalse(app.buttons["Link"].exists)
+    }
+
+    func testALinkedPhoneReplacesFromAPhoto() {
+        show("17k-pc-replace-row", "homeQuiet", "-route", "pc", "-photo", "code") { self.app.swipeUp() }
+        app.buttons["Replace this PC"].tap()
+        waitForTitle("Scan the code on your PC")
+        keep("10r-link-replace-choose")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(linkTitle.waitForNonExistence(timeout: 10), "back with the PC of before")
+
+        show("10s-link-replace-photo-asks", "homeQuiet", "-route", "pc", "-photo", "code") {
+            self.app.swipeUp()
+            self.app.buttons["Replace this PC"].tap()
+            self.waitForTitle("Scan the code on your PC")
+            self.app.buttons["choosePhoto"].tap()
+            XCTAssertTrue(self.app.buttons["Replace"].waitForExistence(timeout: 60))
+        }
+        XCTAssertTrue(linkTitle.label.hasPrefix("Replace "))
+        XCTAssertTrue(shows("8421 0G84"), "the code to compare with the PC")
+        app.buttons["Cancel"].tap()
+        waitForTitle("Scan the code on your PC")
+        app.buttons["choosePhoto"].tap()
+        XCTAssertTrue(app.buttons["Replace"].waitForExistence(timeout: 60))
+        app.buttons["Replace"].tap()
+        waitForTitle("Linking")
+    }
+
+    /// The pinned ask stands below the last row, not on it.
+    func testTheReplaceRowStaysClear() {
+        show("17l-pc-page-with-ask", "homeBusy", "-route", "pc") { for _ in 0..<3 { self.app.swipeUp() } }
+        let pill = app.descendants(matching: .any)["askPill"].firstMatch
+        XCTAssertTrue(pill.exists)
+        for row in ["Replace this PC", "Unlink this iPhone"] {
+            XCTAssertTrue(app.buttons[row].isHittable, row)
+            XCTAssertLessThanOrEqual(app.buttons[row].frame.maxY, pill.frame.minY, row)
+        }
     }
 
     func testLinkWaits() {
@@ -322,6 +372,30 @@ final class ApexHRNSUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    private var linkTitle: XCUIElement { app.staticTexts["linkTitle"].firstMatch }
+
+    private func waitForTitle(_ title: String) {
+        let isThere = expectation(for: NSPredicate(format: "label == %@", title), evaluatedWith: linkTitle)
+        XCTAssertEqual(XCTWaiter().wait(for: [isThere], timeout: 60), .completed, title)
+    }
+
+    private func choosePhoto(until title: String) {
+        app.buttons["choosePhoto"].tap()
+        waitForTitle(title)
+    }
+
+    private func shows(_ text: String) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists
+    }
+
+    private func keep(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
 
     /// The end of the reply stands right above the dock, inside the margins.
     /// What is behind a sheet stays in the list of elements.

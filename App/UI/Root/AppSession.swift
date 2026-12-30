@@ -14,6 +14,7 @@ final class AppSession {
         self.stage = stage
         remote = Remote(actions: actions, unlock: stage == nil ? DeviceUnlock() : OpenUnlock())
         stage?.set(router, store)
+        if stage?.photo != nil { (actions as? RecordingActions)?.onLink = { store.linking = .linking } }
         guard stage == nil else { return }
         Alerts.shared.push = push
         Alerts.shared.store = store
@@ -54,8 +55,43 @@ struct Stage {
     /// `-mark`: `warned`, `brief`, `changes`, `lasting` or `loosens`, for what no fixture holds.
     var mark = UserDefaults.standard.string(forKey: "mark")
 
-    private static let otherPC = "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=" + String(repeating: "ab", count: 32)
-        + "&s=" + String(repeating: "A", count: 43) + "&e=1900000000&n=Studio&f=" + String(repeating: "Q", count: 42) + "A"
+    /// `-photo`: `code`, `several`, `foreign`, `expired` or `none`. What the photo picker gives, which no UI test can use.
+    var photo: Data? = UserDefaults.standard.string(forKey: "photo").map { kind in
+        let texts = switch kind {
+        case "code": [otherPC(), "https://example.com"]
+        case "several": [otherPC(), otherPC(letter: "B")]
+        case "foreign": ["https://example.com"]
+        case "expired": [otherPC(expires: 1_700_000_000)]
+        default: [String]()
+        }
+        return photo(of: texts)
+    }
+
+    private static func otherPC(letter: String = "A", expires: Int = 1_900_000_000) -> String {
+        "apexhrns:link?v=1&r=https%3A%2F%2Frelay.example.com&b=" + String(repeating: "ab", count: 32)
+            + "&s=" + String(repeating: letter, count: 42) + "A&e=\(expires)&n=Studio&f=" + String(repeating: "Q", count: 42) + "A"
+    }
+
+    /// As large as a screenshot, with the codes below each other.
+    private static func photo(of texts: [String]) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 1_206, height: 2_622), format: format).pngData { context in
+            UIColor.lightGray.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 1_206, height: 2_622))
+            for (index, text) in texts.enumerated() {
+                let filter = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(text.utf8), "inputCorrectionLevel": "M"])
+                guard let code = filter?.outputImage, let image = CIContext().createCGImage(code, from: code.extent) else { continue }
+                let place = CGRect(x: 420, y: 500 + index * 700, width: 400, height: 400)
+                UIColor.white.setFill()
+                context.fill(place.insetBy(dx: -20, dy: -20))
+                context.cgContext.interpolationQuality = .none
+                UIImage(cgImage: image).draw(in: place)
+            }
+        }
+    }
+
+    private static let thisPC = String(repeating: "g", count: 42) + "A"
 
     @MainActor
     private func setMark(_ store: AppStore) {
@@ -95,6 +131,7 @@ struct Stage {
     func set(_ router: Router, _ store: AppStore) {
         let chat = Fixture.mainChat
         setMark(store)
+        if photo != nil, !store.needsLink { store.link.fingerprint = Self.thisPC }
         if let draft { store.drafts[chat] = Draft(text: draft) }
         if isLowered { router.lowered = Set(store.asks.map(\.id)) }
         if route != "home", let open = store.openChat { router.path = [open] }
@@ -106,10 +143,10 @@ struct Stage {
         case "settings": router.show(.chat(chat, page: .settings))
         case "tool": router.show(.toolDetail(chat, "s-5"))
         case "new": router.show(.newChat)
-        case "incoming": router.incoming = LinkQuestion(Self.otherPC, current: nil)
+        case "incoming": router.incoming = LinkQuestion(Self.otherPC(), current: nil)
         case "replace":
-            store.link.fingerprint = String(repeating: "g", count: 42) + "A"
-            router.incoming = LinkQuestion(Self.otherPC, current: store.link.fingerprint)
+            store.link.fingerprint = Self.thisPC
+            router.incoming = LinkQuestion(Self.otherPC(), current: store.link.fingerprint)
             router.show(.replace)
         case "replacing": store.linking = .linking
         case "pc": router.show(.pc)

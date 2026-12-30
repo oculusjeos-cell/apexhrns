@@ -12,11 +12,8 @@ struct SavedLink: Codable, Equatable, Sendable {
     var pcSigningKey: Data?
     /// From the PC's last grant, by the PC's clock. Nil when the grant did not say: then no notice counts.
     var linkedAt: Int64?
-    /// The highest epoch this PC has proved. The relay hands epochs out and must not bring an old one back.
-    var highestEpoch: Int64 = 0
-    /// Set when the relay said this phone was removed and nobody proved it. The phone stays away from the
-    /// PC, but its keys and chats stay too: the relay alone must not be able to destroy them.
-    var removal: String?
+    // Version 1.0 also wrote `highestEpoch` and `removal`. The first locked the phone out when the relay began a new
+    // epoch, the second when the relay alone said that the phone was gone. Both are ignored.
 }
 
 /// The PC's signed word that it removed this phone.

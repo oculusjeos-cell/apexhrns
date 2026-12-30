@@ -36,6 +36,7 @@ final class AppCore {
                 .compactMap { card in card.pushToken.map { PushDesk.Card(id: card.id, token: $0) } }
         }
         engine.startTicking()
+        engine.startWatchingNetwork()
         return AppCore(store: store, actions: engine, push: push)
     }
 }

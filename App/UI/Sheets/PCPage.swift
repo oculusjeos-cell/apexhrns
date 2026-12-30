@@ -3,6 +3,7 @@ import SwiftUI
 struct PCPage: View {
     @Environment(AppStore.self) private var store
     @Environment(Remote.self) private var remote
+    @Environment(Router.self) private var router
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,18 @@ struct PCPage: View {
                 }
                 .listRowBackground(Ink.elev)
                 Section {
+                    Button {
+                        remote.actions.cancelLinking()
+                        router.choosePC()
+                    } label: {
+                        HStack {
+                            Text("Replace this PC")
+                            Spacer()
+                            Chevron(.forward)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
                     ConfirmRow(
                         title: "Unlink this iPhone", question: "Unlink?", verb: "Unlink", state: store.state(of: .unlink),
                         failed: "The PC could not unlink it"
@@ -49,6 +62,8 @@ struct PCPage: View {
             }
             .formStyle(.grouped)
             .contentMargins(.top, 28, for: .scrollContent)
+            // The room of the ask under a page does not reach the list in here, and its last row would end below it.
+            .contentMargins(.bottom, router.pinned > 0 ? router.pinned + 16 : nil, for: .scrollContent)
             .groupedPage()
             .refreshable { await refresh() }
             .toolbarVisibility(.hidden, for: .navigationBar)

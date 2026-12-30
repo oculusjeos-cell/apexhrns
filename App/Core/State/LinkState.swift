@@ -27,10 +27,9 @@ struct LinkState: Equatable, Sendable {
     /// When the PC itself was last heard. The relay answering does not count.
     var lastHeard: Date?
     /// Set with `.notLinked` when this phone was removed on the PC, so the scanner can say why it is there.
-    /// It stays after a restart until a code is scanned or `unlink` is called, which erases what is left.
     var removal: Refusal?
 
-    /// The identity of the PC whose link this phone keeps, also one it was removed from without proof.
+    /// The identity of the PC whose link this phone keeps.
     /// Compare it with `LinkCode.fingerprint` of a scanned or opened code. Nil means no PC at all.
     var fingerprint: String?
     /// The same as `LinkCode.shortCode`, for the linked PC.

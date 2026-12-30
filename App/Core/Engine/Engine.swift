@@ -73,6 +73,7 @@ final class Engine {
     private var noticeCount = 0
     private var isRestored = false
     private var ticker: Task<Void, Never>?
+    private var network: NetworkWatch?
     private var savedAt: Date
 
     enum Ending: Hashable {
@@ -109,7 +110,18 @@ final class Engine {
         ticker = nil
     }
 
+    /// Tests call `networkReturned` themselves.
+    func startWatchingNetwork() {
+        network = NetworkWatch { [weak self] in self?.networkReturned() }
+    }
+
     // MARK: The connection
+
+    /// The network is back, or it is another one. What was open over the old one may be dead without a word.
+    func networkReturned() {
+        guard link.isInFront, isLinkReadable(), link.isLinked || link.isLinking else { return }
+        if isReady { requestList() } else { link.reconnect() }
+    }
 
     func receive(_ event: LinkEvent) {
         switch event {
@@ -153,13 +165,7 @@ final class Engine {
             }
         case .linking(let state): store.linking = state
         case .linked(let isSamePC, let pcName):
-            if !isSamePC {
-                forgetPC()
-            } else if store.link.removal != nil {
-                // It was not removed after all, or it is welcome again: what it had is still here.
-                restore()
-                store.link.phase = .notLinked
-            }
+            if !isSamePC { forgetPC() }
             store.linking = .scanning
             store.link.removal = nil
             store.link.fingerprint = link.fingerprint
@@ -175,11 +181,10 @@ final class Engine {
             store.link.fingerprint = nil
             store.linking = .scanning
         case .unlinkFailed(let text): store.actions[.unlink] = .failed(ActionFailure(.refused, message: text))
-        case .removed(let refusal, let isProven):
-            forgetPC(erasing: isProven)
+        case .removed(let refusal):
+            forgetPC()
             store.linking = .scanning
             store.link.removal = refusal
-            store.link.fingerprint = link.fingerprint
         }
     }
 
@@ -358,6 +363,8 @@ final class Engine {
     // MARK: Time
 
     func tick() {
+        // The phone could not read its link when the app came up. It tries until it can.
+        if !isRestored, link.isInFront { didBecomeActive() }
         let now = now()
         for item in pending.filter({ $0.deadline <= now }) {
             pending.removeAll { $0.id == item.id }
@@ -424,7 +431,7 @@ final class Engine {
     func isLinkReadable() -> Bool {
         if isRestored { return true }
         guard link.load() else {
-            store.link = LinkState(phase: .refused(.unreadable))
+            if store.link.phase != .refused(.unreadable) { store.link = LinkState(phase: .refused(.unreadable)) }
             return false
         }
         restore()
@@ -433,7 +440,7 @@ final class Engine {
 
     private func restore() {
         isRestored = true
-        store.link = link.isLinked ? LinkState(phase: .connecting) : LinkState(phase: .notLinked, removal: link.removal)
+        store.link = LinkState(phase: link.isLinked ? .connecting : .notLinked)
         store.link.fingerprint = link.fingerprint
         guard link.isLinked, let saved = cache.state() else { return }
         store.link.pcName = saved.pcName
@@ -484,8 +491,7 @@ final class Engine {
         try? cache.save(SavedTranscript(id: chat, entries: transcript.entries, plan: transcript.plan, isComplete: transcript.isComplete))
     }
 
-    /// Without erasing, the phone's copy stays on disk but nothing of it is shown.
-    func forgetPC(erasing: Bool = true) {
+    func forgetPC() {
         pending = []
         mirrors = [:]
         openings = [:]
@@ -498,10 +504,8 @@ final class Engine {
         bootID = nil
         mismatch = nil
         isReady = false
-        if erasing {
-            cache.removeAll()
-            push?.forgetPC()
-        }
+        cache.removeAll()
+        push?.forgetPC()
         store.forgetPC()
     }
 }

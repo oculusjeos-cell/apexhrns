@@ -7,6 +7,8 @@ struct AlertReach: Equatable, Sendable {
         /// `no-key`, `key-refused`, `token-refused`, `apple-unreachable`, `save-failed`, `invalid`, `unsupported` or `failed`,
         /// `unreadable` from this phone, and whatever a newer PC says. None of them is ever on.
         case refused(code: String, text: String?)
+
+        var isRefusedToken: Bool { if case .refused("token-refused", _) = self { true } else { false } }
     }
 
     /// Nil until the PC said something.
@@ -52,6 +54,7 @@ final class PushDesk: PushRegistrar {
     private let cards: () -> [Card]
     private let now: () -> Date
     private weak var engine: Engine?
+    private var hasGivenAgain = false
 
     init(engine: Engine, vault: any NotifyVault, line: DirectLine, cards: @escaping () -> [Card], now: @escaping () -> Date = { .now }) {
         self.engine = engine
@@ -102,6 +105,15 @@ final class PushDesk: PushRegistrar {
             try vault.save(setup)
             register()
         } catch { engine?.store.reach.alerts = Self.unreadable }
+    }
+
+    /// Apple turned a token down, and the PC never tries that one again. Taken back and given once more, it does. Once
+    /// per launch: a token that is really bad stays bad, and iOS hands out a new one by itself.
+    func tokenRefused() {
+        guard !hasGivenAgain, let engine, engine.isReady, let setup = try? vault.load(), setup.hasToken else { return }
+        hasGivenAgain = true
+        engine.request("push.unregister", ["installId": .string(setup.installID)], key: nil)
+        register()
     }
 
     /// Without any token the PC is told to forget what it has. When none was ever set there is nothing to say.
